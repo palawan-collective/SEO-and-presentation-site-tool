@@ -11,10 +11,45 @@ test('settings connection test leaves enough output tokens for the vision model'
   t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
     if (String(url).endsWith('/models')) return Response.json(catalog);
     const body = JSON.parse(init.body as string);
-    assert.ok(body.max_tokens >= 256);
+    assert.ok(body.max_tokens >= 8192);
+    assert.deepEqual(body.reasoning, { effort: 'low' });
     return Response.json({ choices: [{ message: { content: 'OK' } }] });
   });
   assert.equal((await testAIConnection(settings)).ok, true);
+});
+
+test('empty reasoning-only success falls back with the original screenshot payload', async (t) => {
+  const bodies: any[] = [];
+  const visionMessages = [{ role: 'user' as const, content: [{ type: 'image_url' as const, image_url: { url: 'data:image/png;base64,test' } }] }];
+  t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
+    if (String(url).endsWith('/models')) return Response.json(catalog);
+    bodies.push(JSON.parse(init.body as string));
+    return bodies.length === 1
+      ? Response.json({ choices: [{ finish_reason: 'length', message: { content: null, reasoning: 'Internal reasoning' } }] })
+      : Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{"title":"Complete"}' } }] });
+  });
+  assert.equal(await callChatCompletions(settings, visionMessages), '{"title":"Complete"}');
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[1].messages, visionMessages);
+  assert.deepEqual(bodies[1].provider.max_price, { prompt: 0, completion: 0 });
+});
+
+test('empty HTTP 200 answers cannot cause unlimited retries or expose reasoning as output', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: unknown) => {
+    if (String(url).endsWith('/models')) return Response.json(catalog);
+    calls++;
+    return Response.json({ choices: [{ message: { content: '', reasoning: 'Do not display this' } }] });
+  });
+  await assert.rejects(callChatCompletions(settings, messages), /empty completion/);
+  assert.equal(calls, 2);
+});
+
+test('truncated JSON is never returned as a successful completion', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: unknown) => String(url).endsWith('/models')
+    ? Response.json(catalog)
+    : Response.json({ choices: [{ finish_reason: 'length', message: { content: '{"title":' } }] }));
+  await assert.rejects(callChatCompletions(settings, messages), /output limit before finishing/);
 });
 
 test('free provider overload falls back once to a verified free vision model with zero-price limits', async (t) => {

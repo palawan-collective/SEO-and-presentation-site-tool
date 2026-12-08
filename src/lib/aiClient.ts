@@ -41,6 +41,7 @@ interface ChatMessage {
 
 interface OpenAICompatibleResponse {
   choices?: Array<{
+    finish_reason?: string;
     message?: {
       content?: string | Array<{ type?: string; text?: string }>;
     };
@@ -563,9 +564,13 @@ export async function callChatCompletions(
     {
       model,
       temperature,
-      max_tokens: maxTokens,
+      // Reasoning and the final answer share the provider's output budget.
+      max_tokens: isFreeRequest ? Math.max(maxTokens, 8192) : maxTokens,
       messages,
-      ...(isFreeRequest ? { provider: { max_price: { prompt: 0, completion: 0 } } } : {}),
+      ...(isFreeRequest ? {
+        provider: { max_price: { prompt: 0, completion: 0 } },
+        reasoning: { effort: 'low' },
+      } : {}),
     },
     settings.captureToken
   );
@@ -581,11 +586,15 @@ export async function callChatCompletions(
 
   const detail = () => [parsed?.error?.message, parsed?.error?.metadata?.raw]
     .filter(Boolean).join(': ') || text || response.statusText;
-  // A provider can be overloaded while other free providers remain available.
+  // Free providers can return HTTP 200 with no answer or a truncated answer.
   // One fallback only; account-wide quotas must not trigger more requests.
-  const fallbackModel = freeVisionModels.find(m => m.id !== targetModel)?.id;
-  if (isFreeRequest && fallbackModel && response.status === 429 &&
-      !/daily|per.day|quota|credits|balance|limit_rpd/i.test(detail())) {
+  const alternatives = freeVisionModels.filter(m => m.id !== targetModel);
+  const fallbackModel = alternatives.find(m => m.id === 'nvidia/nemotron-3.5-super-vl:free')?.id || alternatives[0]?.id;
+  const temporaryRateLimit = response.status === 429 &&
+    !/daily|per.day|quota|credits|balance|limit_rpd/i.test(detail());
+  const unusableAnswer = response.ok && parsed &&
+    (!extractMessageText(parsed).trim() || parsed.choices?.[0]?.finish_reason === 'length');
+  if (isFreeRequest && fallbackModel && (temporaryRateLimit || unusableAnswer)) {
     response = await request(fallbackModel);
     text = await response.text();
     try { parsed = JSON.parse(text) as OpenAICompatibleResponse; } catch { parsed = null; }
@@ -609,6 +618,10 @@ export async function callChatCompletions(
 
   if (!parsed) {
     throw new Error('The AI provider returned a non-JSON HTTP response.');
+  }
+
+  if (parsed.choices?.[0]?.finish_reason === 'length') {
+    throw new Error('The free Vision model reached its output limit before finishing. Select another free Vision model and retry.');
   }
 
   const content = extractMessageText(parsed);
