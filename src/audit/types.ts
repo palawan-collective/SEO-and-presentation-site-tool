@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SiteVerificationSchema } from './verification';
 
 /**
  * Portable Audit & Scorecard JSON contracts for TourForge Lite.
@@ -64,6 +65,7 @@ export const SpeedOpportunitySchema = z.object({
 export type SpeedOpportunity = z.infer<typeof SpeedOpportunitySchema>;
 
 export const SpeedMetricsSchema = z.object({
+  diagnostics: z.array(z.object({ id: z.string(), title: z.string(), description: z.string(), score: z.number() })).optional(),
   scores: z.object({
     performance: z.number().nullable(),
     seo: z.number().nullable(),
@@ -248,6 +250,7 @@ export const PassiveSecurityAuditSchema = z.object({
 export type PassiveSecurityAudit = z.infer<typeof PassiveSecurityAuditSchema>;
 
 export const AuditResultSchema = z.object({
+  verification: SiteVerificationSchema.optional(),
   schemaVersion: z.string().default('1.0'),
   requestedUrl: z.string(),
   finalUrl: z.string().nullable(),

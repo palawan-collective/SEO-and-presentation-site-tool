@@ -67,15 +67,17 @@ jobs:
           TOURFORGE_SERVER_URL: ${{ vars.TOURFORGE_SERVER_URL }}
           CAPTURE_TOKEN: ${{ secrets.CAPTURE_TOKEN }}
           PLAYWRIGHT_EXECUTABLE_PATH: /usr/bin/chromium
+          AUDIT_CLIENT_NAME: ${{ inputs.client_name }}
+          AUDIT_BUSINESS_TYPE: ${{ inputs.business_type }}
         run: |
-          ARGS="--url $TARGET_URL --out ./audit-output --repo $GITHUB_REPOSITORY"
-          if [ -n "${{ inputs.client_name }}" ]; then
-            ARGS="$ARGS --client \"${{ inputs.client_name }}\""
+          ARGS=(--url "$TARGET_URL" --out ./audit-output --repo "$GITHUB_REPOSITORY")
+          if [ -n "$AUDIT_CLIENT_NAME" ]; then
+            ARGS+=(--client "$AUDIT_CLIENT_NAME")
           fi
-          if [ -n "${{ inputs.business_type }}" ]; then
-            ARGS="$ARGS --type \"${{ inputs.business_type }}\""
+          if [ -n "$AUDIT_BUSINESS_TYPE" ]; then
+            ARGS+=(--type "$AUDIT_BUSINESS_TYPE")
           fi
-          eval "npm run audit:cli -- $ARGS"
+          npm run audit:cli -- "${ARGS[@]}"
 
       - name: Upload audit artifacts (Scorecard + UI-importable Bundle + Generated Fixes)
         if: env.TARGET_URL != ''
@@ -89,8 +91,9 @@ jobs:
         if: env.TARGET_URL != '' && (inputs.create_issue == true || github.event_name == 'schedule')
         env:
           GH_TOKEN: ${{ github.token }}
+          AUDIT_ISSUE_CLIENT: ${{ inputs.client_name }}
         run: |
-          TITLE="Website & AI Audit: ${{ inputs.client_name || env.TARGET_URL }}"
+          TITLE="Website & AI Audit: ${AUDIT_ISSUE_CLIENT:-$TARGET_URL}"
           gh issue create \
             --repo "$GITHUB_REPOSITORY" \
             --title "$TITLE" \

@@ -38,10 +38,13 @@ import {
 } from '../types/tour';
 import { GbpBenchmarkPanel } from './GbpBenchmarkPanel';
 import { ManualFootprintForm } from './ManualFootprintForm';
+import { VerificationPanel } from './VerificationPanel';
 
 export type AuditTabId = 'scorecard' | 'auto' | 'manual' | 'gbp-benchmark';
 
 interface AuditSectionProps {
+  captureToken?: string;
+  captureUrl?: string;
   activeTab: AuditTabId;
   onTabChange: (tab: AuditTabId) => void;
   auditUrl: string;
@@ -118,6 +121,8 @@ function statusMeta(status: FindingStatus): {
 }
 
 export const AuditSection: React.FC<AuditSectionProps> = ({
+  captureToken = '',
+  captureUrl = '/api',
   activeTab,
   onTabChange,
   auditUrl,
@@ -278,6 +283,7 @@ export const AuditSection: React.FC<AuditSectionProps> = ({
       className="no-print scroll-mt-20 space-y-6"
     >
       {/* Section Header + Sub-Tab Navigation */}
+      {audit && <VerificationPanel key={audit.auditedAt} audit={audit} captureToken={captureToken} captureUrl={captureUrl} />}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-medium tracking-wide text-slate-500 dark:text-slate-400">
@@ -985,7 +991,7 @@ export const AuditSection: React.FC<AuditSectionProps> = ({
                   </div>
                 )}
 
-                {/* Embeddable "Security Passed" Badge (shown when 0 high-severity findings & headers checked) */}
+                {/* Embeddable "Passive Scan Checked" Badge (shown when 0 high-severity findings & headers checked) */}
                 {audit.security.badgeEligible && (
                   <div className="flex flex-col gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-emerald-900/60 dark:bg-emerald-950/40">
                     <div className="flex flex-wrap items-center gap-3">
@@ -994,7 +1000,7 @@ export const AuditSection: React.FC<AuditSectionProps> = ({
                         width="248"
                         height="36"
                         role="img"
-                        aria-label={`Security Passed - ${resolvedClientName}`}
+                        aria-label={`Passive Scan Checked - ${resolvedClientName}`}
                         className="shrink-0"
                       >
                         <rect width="248" height="36" rx="6" fill="#0F172A" />
@@ -1025,7 +1031,7 @@ export const AuditSection: React.FC<AuditSectionProps> = ({
                           fontSize="11"
                           fontWeight="700"
                         >
-                          Security Passed
+                          Passive Scan Checked
                         </text>
                         <text
                           x="35"

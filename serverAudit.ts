@@ -6,6 +6,10 @@ import tls from 'node:tls';
 import { spawn } from 'node:child_process';
 import lighthouse from 'lighthouse';
 import { chromium } from 'playwright-core';
+import { inspectRenderedPage, verifyNavigationLinks } from './serverVerification.ts';
+import type { SiteVerification } from './src/audit/verification.ts';
+import { fetchPublic, createPublicLookup } from './serverFetch.ts';
+import { startBrowserProxy } from './serverBrowserProxy.ts';
 import {
   CHROME_USER_AGENT,
   CHROMIUM_FLAGS,
@@ -48,6 +52,7 @@ export const CHROMIUM_EXECUTABLE_CANDIDATES = [
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
   '/usr/bin/google-chrome-stable',
+  chromium.executablePath(),
   '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
   '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell',
 ].filter((candidate): candidate is string => Boolean(candidate));
@@ -106,7 +111,7 @@ export async function fetchWithSsrfProtection(
       }
       await validatePublicTargetUrl(currentUrl);
       const startTime = Date.now();
-      const response = await fetch(currentUrl, {
+      const response = await fetchPublic(currentUrl, {
         method: 'GET',
         redirect: 'manual',
         cache: 'no-store',
@@ -300,16 +305,19 @@ async function runLighthouseAudit(
   }
 
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tourforge-lh-'));
+  let proxy: Awaited<ReturnType<typeof startBrowserProxy>> | null = null;
   let proc: ReturnType<typeof spawn> | null = null;
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
   try {
+    proxy = await startBrowserProxy();
     proc = spawn(
       executablePath,
       [
         '--headless=new',
         `--remote-debugging-port=${port}`,
         ...CHROMIUM_FLAGS,
+        ...proxy.flags,
         `--user-data-dir=${userDataDir}`,
       ],
       {
@@ -401,6 +409,7 @@ async function runLighthouseAudit(
       rawOpps.sort((a, b) => b.rankScore - a.rankScore);
 
       return {
+        diagnostics: Object.entries(lhr.audits || {}).filter(([, item]) => typeof item.score === 'number' && item.score < 1 && !['manual', 'informative', 'notApplicable'].includes(item.scoreDisplayMode || '')).slice(0, 20).map(([id, item]) => ({ id, title: item.title, description: item.description.slice(0, 800), score: item.score as number })),
         scores: {
           performance: toScore(lhr.categories?.performance?.score),
           seo: toScore(lhr.categories?.seo?.score),
@@ -468,6 +477,7 @@ async function runLighthouseAudit(
     } catch {
       // Ignore temp cleanup failure
     }
+    await proxy?.close();
   }
 }
 
@@ -518,7 +528,8 @@ const JS_SHELL_HARD_CAP_MS = 45_000;
 
 export async function renderPageWithPlaywright(
   targetUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onVerified?: (verification: SiteVerification) => void
 ): Promise<string> {
   if (signal?.aborted) {
     throw new Error('Audit timed out before page render completed.');
@@ -529,6 +540,7 @@ export async function renderPageWithPlaywright(
   }
 
   let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+  let proxy: Awaited<ReturnType<typeof startBrowserProxy>> | null = null;
   let deadlineHandle: ReturnType<typeof setTimeout> | null = null;
   let onExternalAbort: (() => void) | null = null;
 
@@ -560,19 +572,23 @@ export async function renderPageWithPlaywright(
     });
 
     const renderWork = async (): Promise<string> => {
+      proxy = await startBrowserProxy();
       browser = await chromium.launch({
         executablePath,
         headless: true,
-        args: [...CHROMIUM_FLAGS],
+        args: [...CHROMIUM_FLAGS, ...proxy.flags],
       });
 
       const context = await browser.newContext({
+        serviceWorkers: 'block',
         viewport: { width: 1280, height: 800 },
         deviceScaleFactor: 1,
         userAgent: CHROME_USER_AGENT,
       });
 
       const page = await context.newPage();
+      let runtimeErrors = 0;
+      page.on('pageerror', () => { runtimeErrors++; });
       const routeFilter = await attachPublicUrlRouteFilter(page);
 
       const response = await page.goto(targetUrl, {
@@ -592,7 +608,9 @@ export async function renderPageWithPlaywright(
       }
 
       await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
-      return await page.content();
+      const html = await page.content();
+      if (onVerified) onVerified(await inspectRenderedPage(page, runtimeErrors));
+      return html;
     };
 
     return await Promise.race([renderWork(), deadlinePromise]);
@@ -602,6 +620,7 @@ export async function renderPageWithPlaywright(
       signal.removeEventListener('abort', onExternalAbort);
     }
     await closeBrowserSafely();
+    await (proxy as Awaited<ReturnType<typeof startBrowserProxy>> | null)?.close();
   }
 }
 
@@ -612,9 +631,11 @@ export interface ResolveHtmlContentOptions {
   html: string;
   fetchError: string | null;
   renderJsShell?: (url: string) => Promise<string>;
+  verifyRendered?: boolean;
 }
 
 export interface HtmlContentResolution {
+  renderedHtml?: string;
   contentSource: ContentSource;
   auditNotes: AuditNote[];
   redirectedFromHost?: string;
@@ -685,7 +706,7 @@ export async function resolveHtmlContent(
     };
   }
 
-  if (inspection.classification === 'js-shell') {
+  if (inspection.classification === 'js-shell' || options.verifyRendered) {
     if (options.renderJsShell) {
       try {
         const renderedHtml = await options.renderJsShell(options.finalUrl || options.requestedUrl);
@@ -723,6 +744,7 @@ export async function resolveHtmlContent(
         });
         return {
           contentSource: 'rendered',
+          renderedHtml,
           auditNotes,
           redirectedFromHost: hostSwitch.redirectedFromHost,
           parsed: parseHtmlWithCheerio(renderedHtml),
@@ -847,6 +869,7 @@ async function probePassiveTlsInfo(
         port,
         servername: parsed.hostname,
         rejectUnauthorized: true,
+        lookup: createPublicLookup(),
         timeout: 3500,
       },
       () => {
@@ -915,7 +938,8 @@ export async function executeFullSiteAudit(
   const deadlineMs = options.deadlineMs ?? AUDIT_OVERALL_DEADLINE_MS;
   const validateUrl = options.deps?.validateUrl ?? validatePublicTargetUrl;
   const fetchHtml = options.deps?.fetchHtml ?? fetchWithSsrfProtection;
-  const renderJs = options.deps?.renderJs ?? renderPageWithPlaywright;
+  const renderJs = options.deps?.renderJs ?? ((url: string, signal?: AbortSignal) =>
+    renderPageWithPlaywright(url, signal, verification => { state.verification = verification; }));
   const runSpeed = options.deps?.runSpeed ?? runLighthouseAudit;
 
   // SSRF checks throw SsrfBlockedError -> handled by Express as 403/400.
@@ -966,6 +990,7 @@ export async function executeFullSiteAudit(
   }
 
   const state: {
+    verification?: SiteVerification;
     finalUrl: string | null;
     httpStatus: number | null;
     ttfbMs: number | null;
@@ -1056,7 +1081,7 @@ export async function executeFullSiteAudit(
     const security = analyzePassiveSecurity({
       finalUrl: state.finalUrl,
       isHttps: state.isHttps,
-      html: state.rawHtml,
+      html: resolution?.renderedHtml ?? state.rawHtml,
       headers: state.headers,
       setCookies: state.setCookies,
       robotsTxtContent: state.robotsContent,
@@ -1084,6 +1109,7 @@ export async function executeFullSiteAudit(
       schemaVersion: '1.0',
       requestedUrl: rawUrl,
       finalUrl: state.finalUrl,
+      verification: state.verification,
       auditedAt: new Date().toISOString(),
       httpStatus: state.httpStatus,
       ttfbMs: state.ttfbMs,
@@ -1182,7 +1208,20 @@ export async function executeFullSiteAudit(
       html: state.rawHtml,
       fetchError: state.fetchError,
       renderJsShell: (url) => renderJs(url, deadlineController.signal),
+      verifyRendered: options.deps ? !!options.deps.renderJs : true,
     });
+
+    if (state.verification && !deadlineController.signal.aborted) {
+      state.finalUrl = state.verification.finalUrl;
+      const renderedSwitch = evaluateHostSwitch(rawUrl, state.finalUrl);
+      if (renderedSwitch.note && !state.contentResolution.auditNotes.some(n => n.code === renderedSwitch.note?.code)) state.contentResolution.auditNotes.push(renderedSwitch.note);
+      const rawFacts = parseHtmlWithCheerio(state.rawHtml);
+      const rendered = state.contentResolution.parsed;
+      state.verification.checks.unshift({ id: 'rendered-evidence', label: 'Server HTML compared with rendered content',
+        status: 'pass', evidence: `H1 count: server ${rawFacts.h1Count}, rendered ${rendered?.h1Count ?? 'unknown'}. CTA count: server ${rawFacts.ctaTexts.length}, rendered ${rendered?.ctaTexts.length ?? 'unknown'}. On-page scoring uses rendered content; search indexing still depends on crawler rendering.`,
+        source: 'Independent server fetch and Chromium DOM', confidence: 'high' });
+      await verifyNavigationLinks(state.verification, url => fetchHtml(url, { timeoutMs: 5000, maxBytes: 256 * 1024, maxRedirects: 3, signal: deadlineController.signal }));
+    }
 
     if (deadlineController.signal.aborted) {
       return buildResultFromState();

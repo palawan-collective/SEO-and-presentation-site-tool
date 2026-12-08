@@ -264,7 +264,7 @@ export const PrintScorecardView: React.FC<PrintScorecardViewProps> = ({
               · {audit.security.highSeverityCount} high-severity ·{' '}
               {audit.security.tls.isHttps ? 'HTTPS' : 'HTTP'}
               {audit.security.tls.hstsEnabled ? ' + HSTS' : ''}
-              {audit.security.badgeEligible ? ' · Security Passed badge eligible' : ''}
+              {audit.security.badgeEligible ? ' · Passive Scan Checked badge eligible' : ''}
             </p>
           )}
         </div>

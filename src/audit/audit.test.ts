@@ -1972,7 +1972,7 @@ test('PASSIVE SECURITY: blocked site marks sec-* checks unknown, and badge helpe
   assert.equal(blocked.findings[0]?.evidence, 'This site blocks automated checks');
 
   const svg = buildSecurityBadgeSvg('Coral <Resort> & "Spa"', 95);
-  assert.match(svg, /Security Passed/);
+  assert.match(svg, /Passive Scan Checked/);
   assert.match(svg, /95\/100/);
   assert.equal(svg.includes('<Resort>'), false);
 
@@ -2168,7 +2168,7 @@ test('PASSIVE SECURITY GITHUB & MCP: maps high-severity findings to vercel/next/
   assert.match(mcpData.files['next.config.js'], /Strict-Transport-Security/);
   assert.match(mcpData.files['_headers'], /X-Content-Type-Options: nosniff/);
   assert.match(mcpData.files['nginx.conf'], /add_header Strict-Transport-Security/);
-  assert.match(mcpData.files['security-badge.html'], /Security Passed/);
+  assert.match(mcpData.files['security-badge.html'], /Passive Scan Checked/);
 });
 
 test('BOUNDED FIX PLAN: enforces strict allowlist, handles unknown findings safely, and rejects protected files', () => {

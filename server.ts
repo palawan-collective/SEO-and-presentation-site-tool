@@ -1,6 +1,12 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { AuditResultSchema } from './src/audit/types.ts';
+import { comparePreviewAudits } from './src/audit/verification.ts';
+import { fetchPublic } from './serverFetch.ts';
+import { startBrowserProxy } from './serverBrowserProxy.ts';
 import { chromium } from 'playwright-core';
 import {
   AuditJobSkippedError,
@@ -68,6 +74,7 @@ function isAllowedRelayContentType(rawContentType: string | null): boolean {
 }
 
 const app = express();
+app.disable('x-powered-by');
 if (TRUST_PROXY) {
   app.set('trust proxy', 1);
 }
@@ -81,6 +88,8 @@ if (process.env.NODE_ENV === 'production') {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
 }
@@ -113,10 +122,34 @@ function relayPreAuthMiddleware(
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    chromium: resolveChromiumExecutable(),
-    node: process.version,
     uptime: Math.floor(process.uptime()),
   });
+});
+
+// Authenticate before parsing bodies, allocating browser resources or returning runtime details.
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' && req.path === '/health') { next(); return; }
+  if (requireCaptureToken(req, res, CAPTURE_TOKEN)) next();
+});
+
+app.get('/api/readiness', (_req, res) => {
+  const entry = path.join(__dirname, 'dist', 'index.html');
+  const buildId = fs.existsSync(entry) ? createHash('sha256').update(fs.readFileSync(entry)).digest('hex').slice(0, 16) : 'development';
+  const browserReady = !!resolveChromiumExecutable();
+  res.status(browserReady ? 200 : 503).json({ ok: browserReady, authenticated: true, browserReady, buildId,
+    capabilities: ['audit', 'capture', 'rendered-verification', 'preview-comparison'],
+    dataAccess: 'No customer database connections; preview comparison never publishes changes.' });
+});
+
+app.post('/api/verify-preview', express.json({ limit: '512kb' }), async (req, res) => {
+  const baseline = AuditResultSchema.safeParse(req.body?.baseline);
+  const previewUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+  if (!baseline.success || !previewUrl) { res.status(400).json({ error: 'Provide a preview URL and a valid baseline audit.' }); return; }
+  if (!rateLimiter.check(`verify:${getClientIp(req)}`, 3)) { res.status(429).json({ error: 'Preview comparison rate limit reached. Try again later.' }); return; }
+  try {
+    const after = await enqueueAudit(previewUrl, { shouldSkip: () => req.socket.destroyed });
+    res.json({ comparison: comparePreviewAudits(baseline.data, after), audit: after });
+  } catch (err) { if (err instanceof AuditQueueFullError) res.status(503).json({ error: err.message }); else sendTargetUrlError(res, err); }
 });
 
 app.post('/api/relay', relayPreAuthMiddleware, relayJsonParser, async (req, res) => {
@@ -159,7 +192,7 @@ app.post('/api/relay', relayPreAuthMiddleware, relayJsonParser, async (req, res)
   const timeoutHandle = setTimeout(() => controller.abort(), RELAY_TIMEOUT_MS);
 
   try {
-    const upstream = await fetch(targetUrl.toString(), {
+    const upstream = await fetchPublic(targetUrl.toString(), {
       method,
       headers,
       redirect: 'manual',
@@ -386,6 +419,7 @@ app.post('/api/capture', smallJsonParser, async (req, res) => {
 
   activeCaptureCount++;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+  let proxy: Awaited<ReturnType<typeof startBrowserProxy>> | null = null;
   let deadlineHandle: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
   const routeFilterHolder: { getBlockedError: (() => string | null) | null } = {
@@ -410,13 +444,15 @@ app.post('/api/capture', smallJsonParser, async (req, res) => {
     });
 
     const captureWork = async () => {
+      proxy = await startBrowserProxy();
       browser = await chromium.launch({
         executablePath,
         headless: true,
-        args: [...CHROMIUM_FLAGS],
+        args: [...CHROMIUM_FLAGS, ...proxy.flags],
       });
 
       const context = await browser.newContext({
+        serviceWorkers: 'block',
         viewport: { width: 1280, height: 800 },
         deviceScaleFactor: 1,
         userAgent: CHROME_USER_AGENT,
@@ -607,6 +643,7 @@ app.post('/api/capture', smallJsonParser, async (req, res) => {
     if (deadlineHandle) clearTimeout(deadlineHandle);
     activeCaptureCount = Math.max(0, activeCaptureCount - 1);
     await closeBrowserSafely();
+    await (proxy as Awaited<ReturnType<typeof startBrowserProxy>> | null)?.close();
   }
 });
 
