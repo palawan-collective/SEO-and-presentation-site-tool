@@ -1106,7 +1106,7 @@ export default function App() {
                 <button type="button" onClick={()=>downloadBundleJson('project')} className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700">Export project backup</button>
                 <button type="button" disabled={finishing} onClick={async()=>{
                   setFinishing(true);setFinishError('');
-                  try{await saveVersion(workspaceId(),projectBundle);window.location.assign('/backoffice');}
+                  try{const saved=await saveVersion(workspaceId(),projectBundle);window.location.assign('/backoffice?draft='+saved.id);}
                   catch{setFinishError('Could not save this project. Export a backup and try again.');setFinishing(false);}
                 }} style={{backgroundColor:project.brandColor,color:brandContrast}} className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50">
                   {finishing?'Saving project…':'Finish & Go to Workstation'}<ArrowRight className="h-3.5 w-3.5" />

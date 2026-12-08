@@ -37,9 +37,17 @@ test('no-login workspace isolates management and retains device drafts', {timeou
   await page.getByRole('combobox',{name:'Restore version'}).locator('option').filter({hasText:'Recovery second'}).first().waitFor({state:'attached'});
   await page.goto(base+'/backoffice');await page.getByText('Recovery first',{exact:false}).locator('..').getByRole('link',{name:'Open version',exact:true}).click();await page.getByRole('button',{name:'Save now',exact:true}).waitFor();
   await page.waitForURL(base+'/');await page.waitForFunction(()=>document.querySelector<HTMLInputElement>('#client-name')?.value==='Recovery first');assert.equal(await page.getByRole('alert').count(),0);
+  await page.getByRole('button',{name:'Load sample',exact:true}).click();
   await page.getByRole('textbox',{name:'Client Name',exact:true}).fill('Finished project');
   await page.getByRole('navigation').getByRole('button',{name:'4. Report & Proposal',exact:true}).click();
   await page.getByRole('button',{name:'Finish & Go to Workstation',exact:true}).click();
-  await page.waitForURL(base+'/backoffice');await page.getByText('Finished project',{exact:false}).first().waitFor();
+  await page.waitForURL(url=>url.pathname==='/backoffice'&&url.searchParams.has('draft'));await page.getByText('Finished project',{exact:false}).first().waitFor();
+  const repairs=page.getByRole('region',{name:'Repair workspace'});
+  await repairs.getByRole('button',{name:'Prepare agent task',exact:true}).first().click();
+  const brief=await repairs.getByRole('textbox',{name:'Agent repair brief',exact:true}).inputValue();
+  assert.ok(brief.includes('Evidence:'));assert.ok(brief.includes('UNASSIGNED'));assert.ok(brief.includes('Recommended change:'));
+  const notes=repairs.getByRole('textbox',{name:/Work notes:/}).first();await notes.fill('Check source, create PR and verify preview.');
+  await page.reload();await page.getByRole('region',{name:'Repair workspace'}).getByRole('textbox',{name:/Work notes:/}).first().waitFor();
+  assert.equal(await page.getByRole('region',{name:'Repair workspace'}).getByRole('textbox',{name:/Work notes:/}).first().inputValue(),'Check source, create PR and verify preview.');
   await isolated.close();await context.close();
 });
