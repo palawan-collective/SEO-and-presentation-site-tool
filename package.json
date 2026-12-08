@@ -13,6 +13,7 @@
     "selftest": "tsx --test src/audit/audit.test.ts src/lib/aiClient.test.ts src/audit/verification.test.ts",
     "test:endpoints": "tsx --test scripts/endpoint-tests.ts",
     "test:browser": "tsx --test scripts/browser-tests.ts",
+    "test:personal": "tsx --test scripts/personal-tests.ts",
     "test:backoffice": "tsx --test backoffice/backoffice.test.ts",
     "audit:cli": "tsx scripts/agent-audit.ts",
     "fix:repo": "tsx scripts/apply-repo-fixes.ts",

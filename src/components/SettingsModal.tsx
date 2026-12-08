@@ -59,6 +59,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draft, setDraft] = useState<AISettings>(settings);
   const [showKey, setShowKey] = useState(false);
   const [showCaptureToken, setShowCaptureToken] = useState(false);
+  const [openWorkspace, setOpenWorkspace] = useState(true);
+  useEffect(()=>{void fetch('/backoffice/api/status').then(r=>r.json()).then(s=>setOpenWorkspace(s.login==='none')).catch(()=>{});},[]);
 
   const [models, setModels] = useState<ModelOption[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -747,7 +749,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
 
-              <div>
+              {!openWorkspace&&<div>
                 <label
                   htmlFor="capture-token"
                   className="block text-xs font-medium text-slate-700 dark:text-slate-300"
@@ -773,7 +775,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {showCaptureToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
-              </div>
+              </div>}
             </div>
           </div>
 

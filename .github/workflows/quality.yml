@@ -37,5 +37,6 @@ jobs:
       - run: npm run test:endpoints
       - run: npx playwright-core install --with-deps chromium
       - run: npm run test:browser
+      - run: npm run test:personal
       - name: Check production dependencies
         run: npm audit --omit=dev --audit-level=high

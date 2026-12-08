@@ -11,11 +11,11 @@ TourForge is an internal diagnostic and repair assistant. An A score is not proo
 - Passive security examines headers, TLS, cookies, mixed content, exposure hints and form hints. The badge says **Passive Scan Checked** and does not certify application security.
 - Direct HTTP requests and browser/Lighthouse traffic enforce public-address checks at connection time. Browser inspection uses a local restricted proxy; private targets, disallowed ports and DNS rebinding to private addresses are blocked. Service workers are disabled during inspection.
 
-## Authenticated endpoints
+## Endpoint access
 
-`GET /api/health` is a minimal public liveness check. All other `/api` paths require the server bearer token before parsing request bodies or allocating browser resources. The token is separate from the user's AI provider key.
+The personal deployment uses `TOURFORGE_ACCESS_MODE=open`: no login and no capture token. AI requests use the key entered in browser Settings. Requests retain public-target checks, resource limits, JSON-only writes and cross-origin protection. The server Ollama bridge and all backoffice account, credential and publishing APIs are disabled in this mode. Optional token mode remains available for separate private deployments.
 
-`GET /api/readiness` verifies authentication, browser availability and the deployed frontend build ID. It returns capabilities without revealing runtime paths or customer credentials.
+`GET /api/readiness` reports access mode, browser availability and the deployed frontend build ID without revealing credentials.
 
 `POST /api/audit` accepts `{ "url": "https://…" }` and returns the validated audit with optional `verification` evidence.
 

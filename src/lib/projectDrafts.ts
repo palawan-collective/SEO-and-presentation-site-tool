@@ -9,7 +9,8 @@ function open(){
     request.onsuccess=()=>resolve(request.result);request.onerror=()=>{database=undefined;reject(request.error);};request.onblocked=()=>reject(Error('Close older TourForge tabs to update project recovery storage.'));
   });return database;
 }
-export function workspaceId(){try{let id=sessionStorage.getItem('tourforge_workspace');if(!id){id=crypto.randomUUID();sessionStorage.setItem('tourforge_workspace',id);}return id;}catch{return crypto.randomUUID();}}
+export function workspaceId(){try{let id=sessionStorage.getItem('tourforge_workspace')||localStorage.getItem('tourforge_workspace');if(!id)id=crypto.randomUUID();sessionStorage.setItem('tourforge_workspace',id);localStorage.setItem('tourforge_workspace',id);return id;}catch{return crypto.randomUUID();}}
+export async function draftById(id:string):Promise<DraftVersion|undefined>{const db=await open();return new Promise((resolve,reject)=>{const request=db.transaction('versions').objectStore('versions').get(id);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
 export async function versions(workspace:string):Promise<DraftVersion[]>{
   const db=await open();return new Promise((resolve,reject)=>{const request=db.transaction('versions').objectStore('versions').index('workspace').getAll(workspace);request.onsuccess=()=>resolve((request.result as DraftVersion[]).sort((a,b)=>b.savedAt-a.savedAt));request.onerror=()=>reject(request.error);});
 }

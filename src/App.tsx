@@ -149,6 +149,7 @@ function getManualStorageKey(websiteUrl: string, clientName: string): string {
 }
 
 export default function App() {
+  const [recoveryLoading,setRecoveryLoading]=useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>(loadInitialTheme);
   const [aiSettings, setAiSettings] = useState<AISettings>(loadInitialSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -838,7 +839,8 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-8 px-4 py-6 sm:px-6 sm:py-8">
-        <ProjectRecovery bundle={projectBundle} onRestore={async value => {await handleImportJson(new File([JSON.stringify(value)],'saved-project.json',{type:'application/json'}),true);}} />
+        <ProjectRecovery bundle={projectBundle} onLoadingChange={setRecoveryLoading} onRestore={async value => {await handleImportJson(new File([JSON.stringify(value)],'saved-project.json',{type:'application/json'}),true);}} />
+        {recoveryLoading&&<div role="status" className="fixed inset-0 z-50 flex items-center justify-center bg-white/95 text-slate-900 dark:bg-slate-950/95 dark:text-white">Restoring your workspace…</div>}
         <label className="no-print block text-sm">Audit profile
           <select value={assumptions.auditProfile || 'business'} onChange={e => setAssumptions(p => ({ ...p, auditProfile: e.target.value as AuditAssumptions['auditProfile'] }))} className="ml-3 rounded border bg-white p-2 text-slate-900">
             <option value="business">Business website</option><option value="internal-tool">Internal tool</option><option value="api">API / backend</option>
