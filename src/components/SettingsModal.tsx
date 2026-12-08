@@ -145,6 +145,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const filteredModels = useMemo(() => {
     const query = modelSearch.trim().toLowerCase();
     return models.filter((m) => {
+      if (draft.providerPreset === 'openrouter-free' &&
+          (m.tier !== 'free' || m.supportsVision !== true || m.id === 'openrouter/free')) return false;
       if (tierFilter === 'free' && m.tier === 'paid') return false;
       if (tierFilter === 'paid' && m.tier === 'free') return false;
       if (visionOnly && m.supportsVision === false) return false;
@@ -153,7 +155,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       return true;
     });
-  }, [models, modelSearch, tierFilter, visionOnly]);
+  }, [models, modelSearch, tierFilter, visionOnly, draft.providerPreset]);
 
   const counts = useMemo(() => {
     let free = 0;
@@ -366,7 +368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="inline-flex flex-wrap rounded-lg bg-slate-100 p-1 dark:bg-slate-950">
                 {(
                   [
-                    { id: 'openrouter-free', label: 'OpenRouter Free' },
+                    { id: 'openrouter-free', label: 'OpenRouter Free Vision' },
                     { id: 'openrouter-paid', label: 'OpenRouter Paid' },
                     { id: 'nvidia', label: 'NVIDIA NIM' },
                     { id: 'ollama', label: 'Local Ollama' },

@@ -47,6 +47,7 @@ interface OpenAICompatibleResponse {
   }>;
   error?: {
     message?: string;
+    metadata?: { raw?: string; provider_name?: string };
   };
 }
 
@@ -221,6 +222,7 @@ interface RawModelEntry {
   architecture?: {
     modality?: string;
     input_modalities?: string[];
+    output_modalities?: string[];
   };
 }
 
@@ -490,8 +492,8 @@ export async function fetchAvailableModels(
       let pricingLabel = isNvidia ? 'NIM Catalog' : 'Provider';
 
       if (entry.pricing && (entry.pricing.prompt !== undefined || entry.pricing.completion !== undefined)) {
-        const promptNum = Number(entry.pricing.prompt ?? 0);
-        const completionNum = Number(entry.pricing.completion ?? 0);
+        const promptNum = Number(entry.pricing.prompt ?? NaN);
+        const completionNum = Number(entry.pricing.completion ?? NaN);
         if (promptNum === 0 && completionNum === 0) {
           tier = 'free';
           pricingLabel = 'Free';
@@ -510,7 +512,8 @@ export async function fetchAvailableModels(
 
       let supportsVision: boolean | null = null;
       if (Array.isArray(entry.architecture?.input_modalities)) {
-        supportsVision = entry.architecture.input_modalities.includes('image');
+        supportsVision = entry.architecture.input_modalities.includes('image') &&
+          (!entry.architecture.output_modalities || entry.architecture.output_modalities.includes('text'));
       } else if (typeof entry.architecture?.modality === 'string') {
         supportsVision = entry.architecture.modality.includes('image');
       } else if (/vision|vl|vlm|omni|nemotron.*vl|cosmos|pixtral|qwen.*vl|llama-3\.2.*11b|llama-3\.2.*90b|llama-4/i.test(id)) {
@@ -528,7 +531,7 @@ export async function fetchAvailableModels(
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-async function callChatCompletions(
+export async function callChatCompletions(
   settings: AISettings,
   messages: ChatMessage[],
   maxTokens = 2400,
@@ -537,22 +540,38 @@ async function callChatCompletions(
 ): Promise<string> {
   const cleanBase = normalizeBaseUrl(settings.baseUrl);
   const url = `${cleanBase}/chat/completions`;
-  const targetModel = (modelOverride ?? settings.model).trim();
+  let targetModel = (modelOverride ?? settings.model).trim();
+  const isOpenRouter = /^https:\/\/openrouter\.ai\/api\/v1$/i.test(cleanBase);
+  const isFreeRequest = isOpenRouter &&
+    (settings.providerPreset === 'openrouter-free' || targetModel === 'openrouter/free' || /:free$/i.test(targetModel));
+  let freeVisionModels: ModelOption[] = [];
+  if (isFreeRequest) {
+    freeVisionModels = (await fetchAvailableModels(cleanBase, '', settings.captureToken))
+      .filter(m => m.tier === 'free' && m.supportsVision === true && m.id !== 'openrouter/free');
+    if (targetModel === 'openrouter/free') {
+      targetModel = freeVisionModels[0]?.id || '';
+    }
+    if (!freeVisionModels.some(m => m.id === targetModel)) {
+      throw new Error('Choose an available free Vision model. Only models confirmed free and image-capable are allowed.');
+    }
+  }
 
-  const response = await fetchWithCorsFallback(
+  const request = (model: string) => fetchWithCorsFallback(
     url,
     'POST',
     settings.apiKey,
     {
-      model: targetModel,
+      model,
       temperature,
       max_tokens: maxTokens,
       messages,
+      ...(isFreeRequest ? { provider: { max_price: { prompt: 0, completion: 0 } } } : {}),
     },
     settings.captureToken
   );
 
-  const text = await response.text();
+  let response = await request(targetModel);
+  let text = await response.text();
   let parsed: OpenAICompatibleResponse | null = null;
   try {
     parsed = JSON.parse(text) as OpenAICompatibleResponse;
@@ -560,8 +579,26 @@ async function callChatCompletions(
     parsed = null;
   }
 
+  const detail = () => [parsed?.error?.message, parsed?.error?.metadata?.raw]
+    .filter(Boolean).join(': ') || text || response.statusText;
+  // A provider can be overloaded while other free providers remain available.
+  // One fallback only; account-wide quotas must not trigger more requests.
+  const fallbackModel = freeVisionModels.find(m => m.id !== targetModel)?.id;
+  if (isFreeRequest && fallbackModel && response.status === 429 &&
+      !/daily|per.day|quota|credits|balance|limit_rpd/i.test(detail())) {
+    response = await request(fallbackModel);
+    text = await response.text();
+    try { parsed = JSON.parse(text) as OpenAICompatibleResponse; } catch { parsed = null; }
+  }
+
   if (!response.ok) {
-    const serverMessage = parsed?.error?.message || text || response.statusText;
+    const serverMessage = detail();
+    if (response.status === 429 && isFreeRequest) {
+      const quota = /daily|per.day|quota|limit_rpd/i.test(serverMessage);
+      throw new Error(quota
+        ? 'OpenRouter free request quota is exhausted. Wait for the quota to reset, or use a different free provider. No paid model was used.'
+        : 'The free AI provider is rate-limited or at capacity. Try again later or select another free model. No paid model was used.');
+    }
     if (/image input|does not support image|image_url|multimodal/i.test(serverMessage)) {
       throw new Error(
         `Model "${targetModel}" does not support image inputs (${serverMessage}). Open Settings and choose a Vision model for Walkthrough generation.`
@@ -602,12 +639,12 @@ export async function testAIConnection(
     const reply = await callChatCompletions(
       settings,
       [{ role: 'user', content: 'Reply with exactly: OK' }],
-      16,
+      256,
       targetModel
     );
     return {
       ok: true,
-      message: `Connected cleanly to ${targetModel} (received: "${reply.trim().slice(0, 40)}").`,
+      message: `Connection successful${settings.providerPreset === 'openrouter-free' ? ' using a free Vision model' : ` to ${targetModel}`} (received: "${reply.trim().slice(0, 40)}").`,
     };
   } catch (err) {
     return {

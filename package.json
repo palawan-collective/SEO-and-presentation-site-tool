@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "selftest": "tsx --test src/audit/audit.test.ts",
+    "selftest": "tsx --test src/audit/audit.test.ts src/lib/aiClient.test.ts",
     "audit:cli": "tsx scripts/agent-audit.ts",
     "fix:repo": "tsx scripts/apply-repo-fixes.ts",
     "verify:fix": "tsx scripts/verify-fix.ts",
