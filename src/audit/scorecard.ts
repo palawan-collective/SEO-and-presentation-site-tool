@@ -155,6 +155,7 @@ export function computeScorecard(
   manual: ManualFootprint,
   assumptions: AuditAssumptions
 ): Scorecard {
+  const profile = assumptions.auditProfile || 'business';
   const autoFindings = audit?.findings ?? [];
   const manualFindings = manualFootprintToFindings(manual);
 
@@ -162,14 +163,16 @@ export function computeScorecard(
   const mergedMap = new Map<string, AuditFinding>();
   for (const f of autoFindings) mergedMap.set(f.id, f);
   for (const f of manualFindings) mergedMap.set(f.id, f);
-  const allFindings = Array.from(mergedMap.values());
+  const applicable = profile === 'business' ? AUDIT_CATEGORIES.map(c => c.id)
+    : profile === 'internal-tool' ? ['speed', 'security'] : ['security'];
+  const allFindings = Array.from(mergedMap.values()).filter(f => applicable.includes(f.category));
 
   const totalChecks = allFindings.length;
   const knownChecks = allFindings.filter((f) => f.status !== 'unknown').length;
   const dataCompletenessPct =
     totalChecks > 0 ? Math.round((knownChecks / totalChecks) * 100) : 0;
 
-  const rawCategories = AUDIT_CATEGORIES.map((def) => {
+  const rawCategories = AUDIT_CATEGORIES.filter(def => applicable.includes(def.id)).map((def) => {
     const catFindings = allFindings.filter((f) => f.category === def.id);
     let weightedScoreSum = 0;
     let totalWeight = 0;
@@ -223,7 +226,7 @@ export function computeScorecard(
     };
   });
 
-  const overallScore = activeWeightSum > 0 ? Math.round(overallWeightedSum) : null;
+  const overallScore = profile !== 'api' && activeWeightSum > 0 ? Math.round(overallWeightedSum) : null;
   const categoryScoreLookup = new Map<AuditCategoryId, number>(
     categories.map((c) => [c.id, c.score ?? 100])
   );
@@ -241,11 +244,12 @@ export function computeScorecard(
     })
     .slice(0, 5);
 
-  const ignoredLeads = computeIgnoredLeadsEstimate(allFindings, manual, assumptions);
-  const isProvisional = dataCompletenessPct < 70;
+  const ignoredLeads = computeIgnoredLeadsEstimate(allFindings, manual, profile === 'business' ? assumptions : { ...assumptions, monthlyVisitors: null });
+  const isProvisional = dataCompletenessPct < 70 || profile !== 'business';
   const securityScore = categories.find((c) => c.id === 'security') ?? null;
 
   return {
+    auditProfile: profile,
     overallScore,
     grade: getLetterGrade(overallScore),
     rag: getRagBand(overallScore),

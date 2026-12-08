@@ -11,7 +11,7 @@ test('production API authenticates before parsing and rejects unsafe requests', 
       const port = (listener.address() as net.AddressInfo).port; listener.close(() => resolve(port));
     });
   });
-  const child = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], { env: { ...process.env, NODE_ENV: 'production', PORT: String(port), CAPTURE_TOKEN: token, OLLAMA_URL: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], { env: { ...process.env, TOURFORGE_ACCESS_MODE:'token', NODE_ENV: 'production', PORT: String(port), CAPTURE_TOKEN: token, OLLAMA_URL: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => { child.kill('SIGTERM'); });
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Test API did not become ready.')), 15000);

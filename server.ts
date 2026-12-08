@@ -33,7 +33,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const CAPTURE_TOKEN = process.env.CAPTURE_TOKEN?.trim() || '';
+const OPEN_WORKSPACE = process.env.TOURFORGE_ACCESS_MODE === 'open';
+const CAPTURE_TOKEN = OPEN_WORKSPACE ? '' : process.env.CAPTURE_TOKEN?.trim() || '';
 const TRUST_PROXY = process.env.TRUST_PROXY?.trim().toLowerCase() === 'true';
 const RELAY_ALLOWED_HOSTS = parseAllowedRelayHosts(process.env.RELAY_ALLOWED_HOSTS);
 
@@ -129,6 +130,16 @@ app.get('/api/health', (_req, res) => {
 // Authenticate before parsing bodies, allocating browser resources or returning runtime details.
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET' && req.path === '/health') { next(); return; }
+  if (OPEN_WORKSPACE) {
+    if (req.path.startsWith('/ollama/')) { res.status(403).json({error:'Use your own AI provider key in Settings.'}); return; }
+    if (!['GET','HEAD','OPTIONS'].includes(req.method)) {
+      const expected = process.env.TOURFORGE_ORIGIN || `${req.protocol}://${req.get('host')}`;
+      if (req.get('sec-fetch-site') === 'cross-site' || (req.get('origin') && req.get('origin') !== expected)) {
+        res.status(403).json({error:'Cross-origin requests are blocked.'}); return;
+      }
+      if (!req.is('application/json')) { res.status(415).json({error:'Send application/json.'}); return; }
+    }
+  }
   if (requireCaptureToken(req, res, CAPTURE_TOKEN)) next();
 });
 
@@ -136,7 +147,7 @@ app.get('/api/readiness', (_req, res) => {
   const entry = path.join(__dirname, 'dist', 'index.html');
   const buildId = fs.existsSync(entry) ? createHash('sha256').update(fs.readFileSync(entry)).digest('hex').slice(0, 16) : 'development';
   const browserReady = !!resolveChromiumExecutable();
-  res.status(browserReady ? 200 : 503).json({ ok: browserReady, authenticated: true, browserReady, buildId,
+  res.status(browserReady ? 200 : 503).json({ ok: browserReady, authenticated: !OPEN_WORKSPACE, accessMode:OPEN_WORKSPACE?'open':'token', browserReady, buildId,
     capabilities: ['audit', 'capture', 'rendered-verification', 'preview-comparison'],
     dataAccess: 'No customer database connections; preview comparison never publishes changes.' });
 });
@@ -673,7 +684,16 @@ app.use('/api', (_req, res) => {
 });
 
 async function startServer() {
-  if (process.env.NODE_ENV === 'production' && CAPTURE_TOKEN.length < 32) {
+  if (OPEN_WORKSPACE) {
+    // No shared records, credentials, account endpoints or deployment actions in open mode.
+    app.get('/backoffice/api/status', (_req,res)=>res.json({configured:true,login:'none',storage:'browser',publishing:false}));
+    app.use('/backoffice/api', (_req,res)=>res.status(404).json({error:'This workstation stores projects on your device. Server management is disabled.'}));
+  } else {
+    const {createBackoffice}=await import('./backoffice/router.ts');
+    const backoffice=await createBackoffice();
+    app.use('/backoffice/api',backoffice.router);
+  }
+  if (!OPEN_WORKSPACE && process.env.NODE_ENV === 'production' && CAPTURE_TOKEN.length < 32) {
     console.error(
       'ERROR: CAPTURE_TOKEN must be at least 32 characters when NODE_ENV=production (e.g. `openssl rand -hex 32`). Refusing to start without strong API authentication.'
     );

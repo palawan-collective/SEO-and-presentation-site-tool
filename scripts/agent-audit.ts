@@ -22,6 +22,7 @@ import { runSiteAnalysisAgent } from '../src/lib/aiClient.ts';
 import { AISettings, CurrencyCode, DEFAULT_AI_SETTINGS } from '../src/types/tour.ts';
 
 export interface CliOptions {
+  auditProfile?: 'business'|'internal-tool'|'api';
   url: string;
   outDir: string | null;
   serverUrl: string | null;
@@ -51,10 +52,13 @@ export function parseCliArgs(argv: string[]): CliOptions | { help: true } {
 
   const url = (getFlag('url') || argv.find((a) => /^https?:\/\//i.test(a)) || '').trim();
   const rawCurrency = (getFlag('currency') || 'PHP').toUpperCase();
+  const auditProfile=getFlag('profile')||'business';
+  if(!['business','internal-tool','api'].includes(auditProfile))throw new Error('Profile must be business, internal-tool or api.');
   const currency: CurrencyCode =
     rawCurrency === 'USD' || rawCurrency === 'EUR' ? rawCurrency : 'PHP';
 
   return {
+    auditProfile: auditProfile as 'business'|'internal-tool'|'api',
     url,
     outDir: getFlag('out') || null,
     serverUrl: getFlag('server') || process.env.TOURFORGE_SERVER_URL?.trim() || null,
@@ -222,7 +226,7 @@ Options:
   });
 
   const manual = createEmptyManualFootprint();
-  const assumptions = { ...createDefaultAssumptions(), currency: parsed.currency };
+  const assumptions = { ...createDefaultAssumptions(), currency: parsed.currency, auditProfile: parsed.auditProfile||'business' as const };
   const scorecard = computeScorecard(audit, manual, assumptions);
   const aiSummary = buildAiReadinessSummary(audit);
 
@@ -264,7 +268,7 @@ Options:
     siteAnalysisReport,
   });
 
-  const repoChanges = buildRepoChangeChecklist(audit, aiSummary);
+  const repoChanges = buildRepoChangeChecklist(audit, aiSummary,assumptions.auditProfile);
   const secScoreVal = scorecard.securityScore?.score ?? null;
   const assets = buildGeneratedRepoAssets(
     finalBundle.project,
