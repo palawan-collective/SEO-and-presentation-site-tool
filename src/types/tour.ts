@@ -132,13 +132,14 @@ export interface AISettings {
 }
 
 export interface FullProjectBundle {
+  activeStep?: 1 | 2 | 3 | 4;
   screenshots?: ScreenshotAsset[];
   schemaVersion?: string;
   exportedAt: string;
   project: ProjectBrief;
   pageFacts?: PageFacts | null;
   aiSearchLayer?: AISearchLayerData;
-  walkthrough: WalkthroughData;
+  walkthrough: WalkthroughData | null;
   footprint: FootprintNode[];
   pricingTiers: PricingTier[];
   audit?: AuditResult | null;

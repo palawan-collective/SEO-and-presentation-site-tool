@@ -33,6 +33,7 @@ import { PrintProposalView } from './components/PrintProposalView';
 import { ProposalSection } from './components/ProposalSection';
 import { SettingsModal } from './components/SettingsModal';
 import { SiteAnalysisAgentPanel } from './components/SiteAnalysisAgentPanel';
+import { ProjectRecovery } from './components/ProjectRecovery';
 import { WalkthroughPlayer } from './components/WalkthroughPlayer';
 import {
   generateWalkthrough,
@@ -198,6 +199,10 @@ export default function App() {
   );
 
   const aiReadinessSummary = useMemo(() => buildAiReadinessSummary(audit), [audit]);
+  const projectBundle = useMemo<FullProjectBundle>(() => ({
+    schemaVersion: CURRENT_BUNDLE_SCHEMA_VERSION, exportedAt: new Date().toISOString(), activeStep,
+    project,screenshots,pageFacts,walkthrough,footprint,pricingTiers,aiSearchLayer,audit,manualFootprint,assumptions,scorecard,prospects,aiMentionCheck,siteAnalysisReport,
+  }),[activeStep,project,screenshots,pageFacts,walkthrough,footprint,pricingTiers,aiSearchLayer,audit,manualFootprint,assumptions,scorecard,prospects,aiMentionCheck,siteAnalysisReport]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -553,7 +558,7 @@ export default function App() {
     navigateToStep(4);
   };
 
-  const handleImportJson = async (file: File) => {
+  const handleImportJson = async (file: File, throwErrors=false) => {
     setErrorMessage(null);
     try {
       if (file.size > 50 * 1024 * 1024) throw new Error('Project file exceeds the 50 MB import limit.');
@@ -568,25 +573,23 @@ export default function App() {
       const schema = createWalkthroughSchema(maxIdx);
       const parsed = schema.safeParse(candidateWalkthrough);
 
-      if (!parsed.success && !migrated.audit) {
+      if (!parsed.success && !migrated.audit && !migrated.project) {
         const msg = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
         setErrorMessage(`Imported JSON does not match the walkthrough or audit schema: ${msg}`);
+        if(throwErrors)throw new Error(msg);
         return;
       }
 
       const nextProject: ProjectBrief = migrated.project
         ? {
-            clientName: migrated.project.clientName || project.clientName || 'Imported Client',
+            clientName: migrated.project.clientName ?? '',
             businessType:
-              migrated.project.businessType || project.businessType || 'Digital Business',
-            brief: migrated.project.brief || project.brief,
-            brandColor: migrated.project.brandColor || project.brandColor,
-            logoDataUrl: migrated.project.logoDataUrl ?? project.logoDataUrl,
+              migrated.project.businessType ?? '',
+            brief: migrated.project.brief ?? '',
+            brandColor: migrated.project.brandColor ?? '#0f766e',
+            logoDataUrl: migrated.project.logoDataUrl ?? null,
             websiteUrl:
-              migrated.project.websiteUrl ||
-              migrated.audit?.finalUrl ||
-              migrated.audit?.requestedUrl ||
-              project.websiteUrl,
+              migrated.project.websiteUrl ?? migrated.audit?.finalUrl ?? migrated.audit?.requestedUrl ?? '',
             currency:
               migrated.project.currency ||
               migrated.assumptions?.currency ||
@@ -596,6 +599,10 @@ export default function App() {
         : project;
 
       setProject(nextProject);
+      setWalkthrough(parsed.success ? parsed.data : null);
+      if (migrated.project) setScreenshots(migrated.screenshots || []);
+      setFootprint(Array.isArray(migrated.footprint) && migrated.footprint.length === 4 ? migrated.footprint : DEFAULT_FOOTPRINT);
+      setPricingTiers(Array.isArray(migrated.pricingTiers) && migrated.pricingTiers.length >= 2 ? migrated.pricingTiers.slice(0,3) : DEFAULT_PRICING_TIERS);
       const nextFacts = migrated.pageFacts || null;
       setPageFacts(nextFacts);
 
@@ -633,11 +640,16 @@ export default function App() {
         }
         setAuditTab('scorecard');
         navigateToStep(2);
+      } else {
+        setAiSearchLayer(migrated.aiSearchLayer || buildDefaultAISearchLayer(nextProject,nextFacts,null));
+        navigateToStep(1);
       }
+      if(migrated.activeStep)navigateToStep(migrated.activeStep);
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to parse imported JSON file.'
       );
+      if(throwErrors)throw err;
     }
   };
 
@@ -649,7 +661,7 @@ export default function App() {
       project,
       pageFacts,
       aiSearchLayer,
-      walkthrough: walkthrough || SAMPLE_WALKTHROUGH,
+      walkthrough,
       footprint,
       pricingTiers,
       audit,
@@ -826,6 +838,14 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-8 px-4 py-6 sm:px-6 sm:py-8">
+        <ProjectRecovery bundle={projectBundle} onRestore={async value => {await handleImportJson(new File([JSON.stringify(value)],'saved-project.json',{type:'application/json'}),true);}} />
+        <label className="no-print block text-sm">Audit profile
+          <select value={assumptions.auditProfile || 'business'} onChange={e => setAssumptions(p => ({ ...p, auditProfile: e.target.value as AuditAssumptions['auditProfile'] }))} className="ml-3 rounded border bg-white p-2 text-slate-900">
+            <option value="business">Business website</option><option value="internal-tool">Internal tool</option><option value="api">API / backend</option>
+          </select>
+          {assumptions.auditProfile === 'internal-tool' && <span className="ml-3">Provisional speed and passive-security score; business marketing checks are excluded.</span>}
+          {assumptions.auditProfile === 'api' && <span className="ml-3">No website grade. Endpoint contracts, roles and data permissions require explicit verification.</span>}
+        </label>
         {/* Step 1 -> Step 4 Pipeline Switcher Bar */}
         <div
           aria-label="Agency audit and proposal pipeline"

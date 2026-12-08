@@ -13,7 +13,9 @@ import {
   CURRENT_BUNDLE_SCHEMA_VERSION,
   FullProjectBundle,
   ScreenshotAssetSchema,
+  createWalkthroughSchema,
 } from '../types/tour';
+import {z} from 'zod';
 
 export function migrateImportedBundle(raw: unknown): Partial<FullProjectBundle> {
   if (!raw || typeof raw !== 'object') {
@@ -21,11 +23,17 @@ export function migrateImportedBundle(raw: unknown): Partial<FullProjectBundle> 
   }
 
   const record = raw as Record<string, unknown>;
+  const project = record.project === undefined ? undefined : z.object({
+    clientName:z.string().max(300),businessType:z.string().max(300),brief:z.string().max(30000),brandColor:z.string().regex(/^#[a-fA-F0-9]{6}$/),
+    logoDataUrl:z.string().max(8000000).nullable().optional().default(null),websiteUrl:z.string().max(2048).optional(),currency:z.enum(['PHP','USD','EUR']).optional(),
+  }).parse(record.project);
   let screenshots: FullProjectBundle['screenshots'];
   if (record.screenshots !== undefined) {
     if (!Array.isArray(record.screenshots) || record.screenshots.length > 6) throw new Error('Imported project must contain at most six screenshots.');
     screenshots = record.screenshots.map(item => ScreenshotAssetSchema.parse(item));
   }
+  const legacyPlaceholder=record.audit&&record.walkthrough&&typeof record.walkthrough==='object'&&Array.isArray((record.walkthrough as any).scenes)&&(record.walkthrough as any).scenes.length===0;
+  const walkthrough=record.walkthrough&&!legacyPlaceholder ? createWalkthroughSchema(Math.max(0,(screenshots?.length||6)-1)).parse(record.walkthrough) : undefined;
 
   const rawAudit = record.audit ? AuditResultSchema.safeParse(record.audit) : null;
   const rawManual = record.manualFootprint
@@ -51,6 +59,7 @@ export function migrateImportedBundle(raw: unknown): Partial<FullProjectBundle> 
   }
 
   return {
+    activeStep: [1,2,3,4].includes(Number(record.activeStep)) ? Number(record.activeStep) as 1|2|3|4 : undefined,
     screenshots,
     schemaVersion:
       typeof record.schemaVersion === 'string'
@@ -58,10 +67,10 @@ export function migrateImportedBundle(raw: unknown): Partial<FullProjectBundle> 
         : CURRENT_BUNDLE_SCHEMA_VERSION,
     exportedAt:
       typeof record.exportedAt === 'string' ? record.exportedAt : new Date().toISOString(),
-    project: record.project as FullProjectBundle['project'] | undefined,
+    project,
     pageFacts: (record.pageFacts as FullProjectBundle['pageFacts']) ?? null,
     aiSearchLayer: record.aiSearchLayer as FullProjectBundle['aiSearchLayer'] | undefined,
-    walkthrough: record.walkthrough as FullProjectBundle['walkthrough'] | undefined,
+    walkthrough,
     footprint: record.footprint as FullProjectBundle['footprint'] | undefined,
     pricingTiers: record.pricingTiers as FullProjectBundle['pricingTiers'] | undefined,
     audit: rawAudit?.success ? rawAudit.data : null,

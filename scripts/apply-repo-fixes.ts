@@ -380,7 +380,7 @@ export async function executeApplyRepoFixes(options: {
     const assumptions = bundle.assumptions ?? createDefaultAssumptions();
     const scorecard = bundle.scorecard ?? computeScorecard(audit, manual, assumptions);
     const aiSummary = buildAiReadinessSummary(audit);
-    const repoChanges = buildRepoChangeChecklist(audit, aiSummary);
+    const repoChanges = buildRepoChangeChecklist(audit, aiSummary,assumptions.auditProfile);
 
     const plan = buildApplyPlan({
       audit,

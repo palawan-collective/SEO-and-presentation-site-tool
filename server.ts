@@ -673,6 +673,9 @@ app.use('/api', (_req, res) => {
 });
 
 async function startServer() {
+  const {createBackoffice}=await import('./backoffice/router.ts');
+  const backoffice=await createBackoffice();
+  app.use('/backoffice/api',backoffice.router);
   if (process.env.NODE_ENV === 'production' && CAPTURE_TOKEN.length < 32) {
     console.error(
       'ERROR: CAPTURE_TOKEN must be at least 32 characters when NODE_ENV=production (e.g. `openssl rand -hex 32`). Refusing to start without strong API authentication.'

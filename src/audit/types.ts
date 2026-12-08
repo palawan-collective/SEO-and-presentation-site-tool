@@ -429,6 +429,7 @@ export function createEmptyManualFootprint(): ManualFootprint {
 }
 
 export const AuditAssumptionsSchema = z.object({
+  auditProfile: z.enum(['business', 'internal-tool', 'api']).optional(),
   currency: z.enum(['PHP', 'USD', 'EUR']).optional().default('PHP'),
   monthlyVisitors: z.number().nullable().default(null),
   inquiryRatePct: z.number().min(0).max(100).default(2),
@@ -441,6 +442,7 @@ export type AuditAssumptions = z.infer<typeof AuditAssumptionsSchema>;
 
 export function createDefaultAssumptions(): AuditAssumptions {
   return {
+    auditProfile: 'business',
     currency: 'PHP',
     monthlyVisitors: null,
     inquiryRatePct: 2,
@@ -490,6 +492,7 @@ export type IgnoredLeadsEstimate = z.infer<typeof IgnoredLeadsEstimateSchema>;
 export type SecurityScore = CategoryScore;
 
 export const ScorecardSchema = z.object({
+  auditProfile: z.enum(['business', 'internal-tool', 'api']).optional(),
   overallScore: z.number().nullable(),
   grade: z.enum(['A', 'B', 'C', 'D', 'F', 'N/A']),
   rag: z.enum(['green', 'amber', 'red', 'unknown']),

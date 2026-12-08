@@ -336,13 +336,16 @@ function mapFindingToRepoAction(
 
 export function buildRepoChangeChecklist(
   audit: AuditResult | null,
-  aiSummary: AiReadinessSummary
+  aiSummary: AiReadinessSummary,
+  profile: 'business'|'internal-tool'|'api' = 'business'
 ): RepoFileChangeAction[] {
   const actions: RepoFileChangeAction[] = [];
   const seenIds = new Set<string>();
   const securitySnippets = buildSecurityHeaderSnippets(audit);
 
   for (const finding of audit?.findings ?? []) {
+    if(profile==='internal-tool'&&!['speed','security'].includes(finding.category))continue;
+    if(profile==='api'&&finding.category!=='security')continue;
     const mapped = mapFindingToRepoAction(finding, securitySnippets);
     if (!mapped) continue;
     seenIds.add(mapped.findingId);
@@ -350,6 +353,7 @@ export function buildRepoChangeChecklist(
   }
 
   for (const aiItem of aiSummary.items) {
+    if(profile!=='business')continue;
     if (aiItem.status !== 'fail' && aiItem.status !== 'warn') continue;
     if (aiItem.id === 'ai-crawlers' && !seenIds.has('seo-robots')) {
       actions.push({
@@ -485,12 +489,7 @@ export function buildAgentOutputBundle(params: {
     pageFacts,
     aiSearchLayer,
     // Minimal placeholder only populated when walkthrough is built in UI; legacy imports fall back to Step 2 when scenes are empty
-    walkthrough: {
-      title: `${resolvedClientName} Website & AI Visibility Audit`,
-      scenes: [],
-      outcomes: [],
-      roadmap: [],
-    },
+    walkthrough: null,
     footprint: DEFAULT_FOOTPRINT,
     pricingTiers: buildDefaultPricingTiers(params.currency ?? 'PHP'),
     audit: params.audit,
@@ -524,6 +523,7 @@ export function buildAgentMarkdownReport(params: {
     `- **Target URL:** ${audit.finalUrl || params.url}`,
     ...(params.repoName ? [`- **Source-of-Truth Repo:** \`${params.repoName}\``] : []),
     `- **Scanned At:** ${audit.auditedAt}`,
+    `- **Audit profile:** ${scorecard.auditProfile||'business'}${scorecard.auditProfile&&scorecard.auditProfile!=='business'?' (automated evidence only; human verification required)':''}`,
     `- **Overall Website Score:** ${scoreLine}`,
     `- **Data Completeness:** ${scorecard.dataCompletenessPct}% (${scorecard.knownChecks}/${scorecard.totalChecks} checks measured)`,
     `- **AI Visibility Readiness:** ${aiSummary.score !== null ? `${aiSummary.score}/100` : 'Unchecked'} (${aiSummary.allowedBotsCount}/${aiSummary.totalBotsCount} AI bots allowed · /llms.txt: ${aiSummary.llmsStatus} · Entity Schema: ${aiSummary.entityFieldsPresent}/${aiSummary.entityFieldsTotal})`,
