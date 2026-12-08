@@ -43,6 +43,7 @@ import {
   runSiteAnalysisAgent,
 } from './lib/aiClient';
 import { captureWebsite } from './lib/captureClient';
+import { saveVersion, workspaceId } from './lib/projectDrafts';
 import {
   SAMPLE_PROJECT_BRIEF,
   SAMPLE_WALKTHROUGH,
@@ -149,6 +150,8 @@ function getManualStorageKey(websiteUrl: string, clientName: string): string {
 }
 
 export default function App() {
+  const [finishing,setFinishing]=useState(false);
+  const [finishError,setFinishError]=useState('');
   const [recoveryLoading,setRecoveryLoading]=useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>(loadInitialTheme);
   const [aiSettings, setAiSettings] = useState<AISettings>(loadInitialSettings);
@@ -1082,7 +1085,7 @@ export default function App() {
         )}
 
         {/* Step Navigation Footer */}
-        <div className="no-print flex items-center justify-between border-t border-slate-200 pt-6 dark:border-slate-800">
+        <div className="no-print flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-6 dark:border-slate-800">
           {activeStep > 1 ? (
             <button
               type="button"
@@ -1096,6 +1099,22 @@ export default function App() {
             <span />
           )}
 
+          {activeStep === 4 && (
+            <div className="ml-auto flex max-w-full flex-col items-end gap-2">
+              <p className="text-xs text-slate-600 dark:text-slate-400">Save this project, then continue in your workstation.</p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={()=>downloadBundleJson('project')} className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700">Export project backup</button>
+                <button type="button" disabled={finishing} onClick={async()=>{
+                  setFinishing(true);setFinishError('');
+                  try{const saved=await saveVersion(workspaceId(),projectBundle);window.location.assign('/backoffice?draft='+saved.id);}
+                  catch{setFinishError('Could not save this project. Export a backup and try again.');setFinishing(false);}
+                }} style={{backgroundColor:project.brandColor,color:brandContrast}} className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50">
+                  {finishing?'Saving project…':'Finish & Go to Workstation'}<ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {finishError&&<p role="alert" className="text-xs text-rose-700 dark:text-rose-400">{finishError}</p>}
+            </div>
+          )}
           {activeStep < 4 && (
             <button
               type="button"
