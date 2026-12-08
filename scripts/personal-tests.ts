@@ -37,5 +37,9 @@ test('no-login workspace isolates management and retains device drafts', {timeou
   await page.getByRole('combobox',{name:'Restore version'}).locator('option').filter({hasText:'Recovery second'}).first().waitFor({state:'attached'});
   await page.goto(base+'/backoffice');await page.getByText('Recovery first',{exact:false}).locator('..').getByRole('link',{name:'Open version',exact:true}).click();await page.getByRole('button',{name:'Save now',exact:true}).waitFor();
   await page.waitForURL(base+'/');await page.waitForFunction(()=>document.querySelector<HTMLInputElement>('#client-name')?.value==='Recovery first');assert.equal(await page.getByRole('alert').count(),0);
+  await page.getByRole('textbox',{name:'Client Name',exact:true}).fill('Finished project');
+  await page.getByRole('navigation').getByRole('button',{name:'4. Report & Proposal',exact:true}).click();
+  await page.getByRole('button',{name:'Finish & Go to Workstation',exact:true}).click();
+  await page.waitForURL(base+'/backoffice');await page.getByText('Finished project',{exact:false}).first().waitFor();
   await isolated.close();await context.close();
 });
