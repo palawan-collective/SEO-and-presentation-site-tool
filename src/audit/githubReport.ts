@@ -587,7 +587,7 @@ export function buildAgentMarkdownReport(params: {
       `- **Forms:** ${sec.forms.totalForms} form(s) (${sec.forms.postFormsWithoutCsrfHint} POST without CSRF hint, ${sec.forms.sensitiveInputsWithoutAutocompleteOff} sensitive inputs missing autocomplete)`
     );
     lines.push(
-      `- **Security Passed Badge:** ${sec.badgeEligible ? 'Eligible (0 high-severity issues — embed snippet in `generated/security-badge.html`)' : 'Not eligible until high-severity items are resolved'}`
+      `- **Passive Scan Checked Badge:** ${sec.badgeEligible ? 'Eligible (0 high-severity issues — embed snippet in `generated/security-badge.html`)' : 'Not eligible until high-severity items are resolved'}`
     );
     lines.push('');
 
@@ -607,6 +607,12 @@ export function buildAgentMarkdownReport(params: {
       lines.push(`- **${note.code}:** ${note.message}`);
     }
     lines.push('');
+  }
+
+  if (audit.verification) {
+    lines.push('## Rendered Verification and Human Review', '', audit.verification.scope, '',
+      ...audit.verification.checks.map(check => `- **${check.status.toUpperCase()} — ${check.label}:** ${check.evidence} (${check.source}; confidence: ${check.confidence})`), '',
+      'A completed audit is not production release authorization. Verify the preview and the code/data environment before publishing.', '');
   }
 
   if (siteAnalysisReport) {

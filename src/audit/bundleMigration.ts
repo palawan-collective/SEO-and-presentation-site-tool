@@ -12,6 +12,7 @@ import {
 import {
   CURRENT_BUNDLE_SCHEMA_VERSION,
   FullProjectBundle,
+  ScreenshotAssetSchema,
 } from '../types/tour';
 
 export function migrateImportedBundle(raw: unknown): Partial<FullProjectBundle> {
@@ -20,6 +21,11 @@ export function migrateImportedBundle(raw: unknown): Partial<FullProjectBundle> 
   }
 
   const record = raw as Record<string, unknown>;
+  let screenshots: FullProjectBundle['screenshots'];
+  if (record.screenshots !== undefined) {
+    if (!Array.isArray(record.screenshots) || record.screenshots.length > 6) throw new Error('Imported project must contain at most six screenshots.');
+    screenshots = record.screenshots.map(item => ScreenshotAssetSchema.parse(item));
+  }
 
   const rawAudit = record.audit ? AuditResultSchema.safeParse(record.audit) : null;
   const rawManual = record.manualFootprint
@@ -45,6 +51,7 @@ export function migrateImportedBundle(raw: unknown): Partial<FullProjectBundle> 
   }
 
   return {
+    screenshots,
     schemaVersion:
       typeof record.schemaVersion === 'string'
         ? record.schemaVersion

@@ -215,7 +215,7 @@ export async function testCaptureServer(
   captureToken = ''
 ): Promise<{ ok: boolean; message: string }> {
   const baseUrl = normalizeCaptureServerUrl(captureUrl || '/api');
-  const endpoint = `${baseUrl}/capture`;
+  const endpoint = `${baseUrl}/readiness`;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (captureToken.trim()) {
     headers.Authorization = `Bearer ${captureToken.trim()}`;
@@ -225,16 +225,21 @@ export async function testCaptureServer(
   const timeoutId = window.setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(endpoint, {
-      method: 'POST',
+      method: 'GET',
       headers,
-      body: JSON.stringify({}),
       signal: controller.signal,
     });
     window.clearTimeout(timeoutId);
     if (res.status === 401) {
       return { ok: false, message: `Reached ${endpoint}, but capture token was rejected (401).` };
     }
-    return { ok: true, message: `Capture server reachable at ${endpoint}.` };
+    if (!res.ok) {
+      return { ok: false, message: `Capture server is not ready (${res.status}).` };
+    }
+    const readiness = await res.json();
+    return readiness.authenticated && readiness.browserReady
+      ? { ok: true, message: `Authenticated capture server ready (build ${readiness.buildId}).` }
+      : { ok: false, message: 'Capture server did not confirm authentication and browser readiness.' };
   } catch {
     window.clearTimeout(timeoutId);
     const isHttpsToLocal =

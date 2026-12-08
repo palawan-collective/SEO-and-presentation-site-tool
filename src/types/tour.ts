@@ -66,6 +66,12 @@ export interface ScreenshotAsset {
   height: number;
 }
 
+export const ScreenshotAssetSchema = z.object({
+  id: z.string().min(1).max(200), name: z.string().min(1).max(300),
+  dataUrl: z.string().max(8_000_000).regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/),
+  width: z.number().int().min(1).max(16000), height: z.number().int().min(1).max(16000),
+});
+
 export interface ProjectBrief {
   clientName: string;
   businessType: string;
@@ -126,6 +132,7 @@ export interface AISettings {
 }
 
 export interface FullProjectBundle {
+  screenshots?: ScreenshotAsset[];
   schemaVersion?: string;
   exportedAt: string;
   project: ProjectBrief;

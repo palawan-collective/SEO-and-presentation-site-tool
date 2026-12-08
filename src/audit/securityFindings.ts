@@ -973,12 +973,12 @@ export function analyzePassiveSecurity(input: PassiveSecurityInput): PassiveSecu
 export function buildSecurityBadgeSvg(siteLabel: string, securityScore: number | null): string {
   const safeName = escapeHtmlAttr(siteLabel.trim() || 'Verified Site');
   const scoreText = securityScore !== null ? `${securityScore}/100` : 'PASS';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="248" height="36" role="img" aria-label="Security Passed - ${safeName}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="248" height="36" role="img" aria-label="Passive Scan Checked - ${safeName}">
   <rect width="248" height="36" rx="6" fill="#0F172A"/>
   <rect x="1" y="1" width="246" height="34" rx="5" fill="none" stroke="#10B981" stroke-width="1.5"/>
   <circle cx="20" cy="18" r="7" fill="#10B981"/>
   <path d="M16.8 18.2l2.1 2.1 4.3-4.5" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="35" y="16" fill="#F8FAFC" font-family="system-ui,-apple-system,sans-serif" font-size="11" font-weight="700">Security Passed</text>
+  <text x="35" y="16" fill="#F8FAFC" font-family="system-ui,-apple-system,sans-serif" font-size="11" font-weight="700">Passive Scan Checked</text>
   <text x="35" y="28" fill="#94A3B8" font-family="system-ui,-apple-system,sans-serif" font-size="9.5">${safeName.slice(0, 26)}</text>
   <rect x="188" y="8" width="50" height="20" rx="4" fill="#065F46"/>
   <text x="213" y="21.5" text-anchor="middle" fill="#D1FAE5" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">${scoreText}</text>

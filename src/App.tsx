@@ -556,13 +556,15 @@ export default function App() {
   const handleImportJson = async (file: File) => {
     setErrorMessage(null);
     try {
+      if (file.size > 50 * 1024 * 1024) throw new Error('Project file exceeds the 50 MB import limit.');
       const text = await file.text();
       const raw = JSON.parse(text) as unknown;
       const migrated = migrateImportedBundle(raw);
       const rawRecord = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
       const candidateWalkthrough = migrated.walkthrough ? migrated.walkthrough : rawRecord;
 
-      const maxIdx = Math.max(0, screenshots.length > 0 ? screenshots.length - 1 : 5);
+      const importedScreenshots = migrated.screenshots ?? screenshots;
+      const maxIdx = Math.max(0, importedScreenshots.length > 0 ? importedScreenshots.length - 1 : 5);
       const schema = createWalkthroughSchema(maxIdx);
       const parsed = schema.safeParse(candidateWalkthrough);
 
@@ -619,9 +621,8 @@ export default function App() {
         } else {
           setAiSearchLayer(buildDefaultAISearchLayer(nextProject, nextFacts, parsed.data));
         }
-        if (screenshots.length === 0) {
-          setScreenshots(buildSampleScreenshots());
-        }
+        if (migrated.screenshots) setScreenshots(migrated.screenshots);
+        else if (screenshots.length === 0) setErrorMessage('This older project contains no screenshots. Capture or upload the original website screens before reviewing the walkthrough.');
         setWalkthrough(parsed.data);
         navigateToStep(4);
       } else if (migrated.audit) {
@@ -642,6 +643,7 @@ export default function App() {
 
   const downloadBundleJson = (suffix = 'walkthrough') => {
     const bundle: FullProjectBundle = {
+      screenshots,
       schemaVersion: CURRENT_BUNDLE_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
       project,
@@ -905,6 +907,8 @@ export default function App() {
         {/* STEP 2: Scorecard & GBP */}
         {activeStep === 2 && (
           <AuditSection
+            captureToken={aiSettings.captureToken}
+            captureUrl={aiSettings.captureUrl}
             activeTab={auditTab}
             onTabChange={setAuditTab}
             auditUrl={project.websiteUrl || ''}

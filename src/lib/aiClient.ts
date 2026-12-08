@@ -1139,6 +1139,7 @@ export async function runSiteAnalysisAgent({
     .slice(0, 12);
 
   const groundTruthPayload = {
+    verification: audit?.verification ? { scope: audit.verification.scope, checks: audit.verification.checks } : { status: 'not verified' },
     clientName,
     businessType: project.businessType.trim() || 'Local Business',
     websiteUrl: audit?.finalUrl || project.websiteUrl || aiSearchLayer.websiteUrl || '',
@@ -1224,6 +1225,7 @@ export async function runSiteAnalysisAgent({
       content: [
         'You are a senior digital agency strategist preparing an internal audit briefing and client pitch summary.',
         'Ground every statement strictly in the measured JSON evidence provided.',
+        'Unknown and manual verification checks are not passes. Do not claim complete security, accessibility, working forms or release readiness from automated scores.',
         'NEVER invent numbers, percentages, review counts, traffic estimates, or rankings not explicitly present in the provided JSON (you may reference 30-day and 90-day phases or 2027).',
         'Write crisp, specific, business-outcome prose — zero fluff. Return ONLY valid JSON matching the schema.',
       ].join(' '),
