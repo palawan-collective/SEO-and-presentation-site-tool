@@ -12,6 +12,10 @@ ENV PLAYWRIGHT_EXECUTABLE_PATH=/usr/bin/chromium
 WORKDIR /app
 
 COPY package*.json .npmrc ./
+# patch-package runs on postinstall during npm ci and needs the patch files
+# present; copying them only afterwards (via COPY . .) left domutils unpatched
+# and made every cheerio selector query throw "adapter.isTag is not a function".
+COPY patches ./patches
 RUN npm ci
 
 COPY . .
