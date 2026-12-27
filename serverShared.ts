@@ -366,17 +366,23 @@ export class SlidingWindowRateLimiter {
     const prev = this.store.get(bucketKey) || [];
     const fresh = prev.filter((ts) => now - ts < this.windowMs);
 
+    // Re-insert the bucket on every touch so Map iteration order tracks
+    // recent use: eviction below then removes the least recently used key
+    // instead of the first-inserted one, so an active bucket can never be
+    // reset by a flood of new keys.
+    this.store.delete(bucketKey);
+
     if (fresh.length >= limit) {
       this.store.set(bucketKey, fresh);
       return false;
     }
 
-    if (!this.store.has(bucketKey) && this.store.size >= this.maxKeys) {
+    if (this.store.size >= this.maxKeys) {
       this.prune(now);
       if (this.store.size >= this.maxKeys) {
-        const oldestKey = this.store.keys().next().value;
-        if (oldestKey !== undefined) {
-          this.store.delete(oldestKey);
+        const lruKey = this.store.keys().next().value;
+        if (lruKey !== undefined) {
+          this.store.delete(lruKey);
         }
       }
     }

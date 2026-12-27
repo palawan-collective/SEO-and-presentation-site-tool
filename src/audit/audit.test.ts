@@ -775,6 +775,17 @@ test('SECURITY: constant-time bearer token compare and rate limiter pruning', ()
   assert.equal(limiter.check('audit:3.3.3.3', 2, 70_200), true);
   assert.equal(limiter.check('audit:4.4.4.4', 2, 70_300), true);
   assert.equal(limiter.size(), 3);
+
+  // Eviction removes the least recently used key, not the first-inserted one
+  const lru = new SlidingWindowRateLimiter({ windowMs: 60_000, maxKeys: 2 });
+  assert.equal(lru.check('a', 10, 1000), true);
+  assert.equal(lru.check('b', 10, 2000), true);
+  assert.equal(lru.check('a', 10, 3000), true); // 'a' touched again: most recently used
+  assert.equal(lru.check('c', 10, 4000), true); // evicts 'b' (LRU), keeps 'a'
+  assert.equal(lru.size(), 2);
+  assert.equal(lru.check('a', 2, 5000), false); // 'a' kept its hit history (2 hits >= limit 2)
+  assert.equal(lru.check('b', 1, 6000), true); // 'b' starts a fresh bucket after eviction
+  assert.equal(lru.check('b', 1, 6100), false);
 });
 
 test('BATCH 2: Cloudflare challenge page (HTTP 200 and HTTP 403) sets contentSource blocked and marks checks unknown', async () => {
