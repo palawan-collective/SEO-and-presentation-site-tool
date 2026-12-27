@@ -52,11 +52,13 @@ export function buildSampleAudit(): {
       bookingEngineWidgets: [],
       otaBooking: [],
       otaReview: [],
+      reservationForms: [],
       otherBooking: [],
     },
     formCount: 1,
     bookingFormCount: 1,
     bookingFormActions: ['https://harborcrest-dental.example/book'],
+    newsletterFormCount: 0,
     ctaTexts: ['Book Visit Online', 'Reserve Appointment'],
   };
 

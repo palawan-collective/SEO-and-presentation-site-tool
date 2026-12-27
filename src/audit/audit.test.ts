@@ -184,11 +184,13 @@ function makeMinimalAudit(findings: AuditResult['findings']): AuditResult {
         bookingEngineWidgets: [],
         otaBooking: [],
         otaReview: [],
+        reservationForms: [],
         otherBooking: [],
       },
       formCount: 1,
       bookingFormCount: 0,
       bookingFormActions: [],
+      newsletterFormCount: 0,
       ctaTexts: ['Book Now'],
     },
     robotsTxt: { exists: true, allowsIndexing: true },
@@ -3677,13 +3679,14 @@ test('CONTACT BOOK DIRECT: UNKNOWN for unreadable pages and non-lodging business
           otaBooking: [{ name: 'Booking.com', url: 'https://www.booking.com/hotel/island-view' }],
           otaReview: [],
           otherBooking: [],
+          reservationForms: [],
           enquiry: [],
           lodging: true,
         },
       },
     ],
   });
-  assert.equal(homepageWarn.status, 'fail');
+  assert.equal(homepageWarn.status, 'warn'); // sampled OTA + direct enquiry channels: guests can still enquire direct
   assert.match(homepageWarn.evidence, /\/tours/);
   assert.match(homepageWarn.evidence, /booking\.com\/hotel\/island-view/);
 
@@ -3707,6 +3710,7 @@ test('CONTACT BOOK DIRECT: UNKNOWN for unreadable pages and non-lodging business
           otaBooking: [],
           otaReview: [],
           otherBooking: [],
+          reservationForms: [],
           enquiry: [],
           lodging: true,
         },
@@ -3837,6 +3841,92 @@ test('CONTACT BOOK DIRECT: finding feeds score, repair list, and leaves the lost
   assert.equal(
     bookDirectAction?.targetRepoPaths.some((p) => p.startsWith('src/components/')),
     true
+  );
+});
+
+test('CONTACT BOOK DIRECT field corrections: enquiry WARN, unlisted engine UNKNOWN, booking subdomain PASS, Google Form WARN, newsletter FAIL', () => {
+  const buildFinding = (inner: string) =>
+    buildBookDirectFinding({
+      homepage: {
+        url: 'https://palmcove.ph/',
+        readable: true,
+        facts: collectBookDirectFacts(
+          parseHtmlWithCheerio(
+            `<html><head><title>Palm Cove Resort | Palawan Beach Stays</title></head><body>${inner}</body></html>`,
+            'https://palmcove.ph/'
+          ),
+          'https://palmcove.ph/'
+        ),
+      },
+      sampled: [],
+    });
+  const agoda = '<a href="https://www.agoda.com/palm-cove-resort">Book on Agoda</a>';
+
+  // 1. Agoda + WhatsApp → WARN (was FAIL). FAIL only when there is no direct way to book or enquire.
+  const agodaWhatsapp = buildFinding(`${agoda}<a href="https://wa.me/639171234567">WhatsApp us</a>`);
+  assert.equal(agodaWhatsapp.status, 'warn');
+  assert.match(agodaWhatsapp.evidence, /wa\.me\/639171234567/);
+  assert.match(agodaWhatsapp.evidence, /agoda\.com\/palm-cove-resort/);
+
+  // 1b. Agoda + phone and Messenger → WARN
+  const agodaPhoneMessenger = buildFinding(
+    `${agoda}<a href="tel:+639171234567">Call us</a><a href="https://m.me/palmcove">Messenger</a>`
+  );
+  assert.equal(agodaPhoneMessenger.status, 'warn');
+  assert.match(agodaPhoneMessenger.evidence, /tel:\+639171234567/);
+  assert.match(agodaPhoneMessenger.evidence, /m\.me\/palmcove/);
+
+  // 2. Agoda + "Book now" to an unlisted external engine → UNKNOWN for manual review (was FAIL)
+  const agodaSirvoy = buildFinding(
+    `${agoda}<a href="https://secured.sirvoy.com/book">Book now</a>`
+  );
+  assert.equal(agodaSirvoy.status, 'unknown');
+  assert.match(agodaSirvoy.evidence, /secured\.sirvoy\.com\/book/);
+
+  // 3. Agoda + "Book now" to book.<the resort's own domain> → PASS (was FAIL)
+  const agodaOwnSubdomain = buildFinding(`${agoda}<a href="https://book.palmcove.ph/">Book now</a>`);
+  assert.equal(agodaOwnSubdomain.status, 'pass');
+  assert.match(agodaOwnSubdomain.evidence, /book\.palmcove\.ph/);
+
+  // 3b. booking path on a www./bare-domain variant of the resort's own domain → PASS
+  const agodaOwnPath = buildFinding(`${agoda}<a href="https://www.palmcove.ph/book-online">Book now</a>`);
+  assert.equal(agodaOwnPath.status, 'pass');
+  assert.match(agodaOwnPath.evidence, /www\.palmcove\.ph\/book-online/);
+
+  // 4. Agoda + "Reserve your stay" to a Google Form → WARN (was FAIL)
+  const agodaGoogleForm = buildFinding(
+    `${agoda}<a href="https://forms.gle/xReserveExample123">Reserve your stay</a>`
+  );
+  assert.equal(agodaGoogleForm.status, 'warn');
+  assert.match(agodaGoogleForm.evidence, /forms\.gle\/xReserveExample123/);
+
+  // 5. Agoda + newsletter signup only → FAIL (was PASS: "updates" matched "dates")
+  const agodaNewsletter = buildFinding(
+    `${agoda}<form action="/subscribe"><input type="email" name="email_updates" /><button type="submit">Sign up</button></form>`
+  );
+  assert.equal(agodaNewsletter.status, 'fail');
+  assert.match(agodaNewsletter.evidence, /agoda\.com\/palm-cove-resort/);
+
+  // 6. Trip.com match limited to trip.com: regional subdomains count, lookalike hosts do not
+  const tripParsed = parseHtmlWithCheerio(
+    `<html><head><title>Palm Cove Resort | Palawan Beach Stays</title></head><body>
+      <a href="https://hk.trip.com/hotels/palm-cove">Trip.com</a>
+      <a href="https://www.tripadvisor.com/Hotel_Review-g123-d456">TripAdvisor reviews</a>
+      <a href="https://trip.partner-resorts.example/book">Partner bookings</a>
+    </body></html>`,
+    'https://palmcove.ph/'
+  );
+  const tripHosts = tripParsed.links.otaBooking.map((u) => new URL(u).host);
+  assert.deepEqual(tripHosts, ['hk.trip.com']);
+  assert.equal(
+    tripParsed.links.tripadvisor.some((u) => /tripadvisor\.com/.test(u)),
+    true,
+    'TripAdvisor stays a review-site link, never a Trip.com booking link'
+  );
+  assert.equal(
+    tripParsed.links.otherBooking.some((u) => /trip\.partner-resorts\.example\/book/.test(u)),
+    true,
+    'booking path on an unrecognised host with a "trip" label is not an OTA link'
   );
 });
 

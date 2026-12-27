@@ -103,6 +103,7 @@ export const ParsedLinksSchema = z.object({
   bookingEngineWidgets: z.array(z.string()).default([]),
   otaBooking: z.array(z.string()).default([]),
   otaReview: z.array(z.string()).default([]),
+  reservationForms: z.array(z.string()).default([]),
   otherBooking: z.array(z.string()).default([]),
 });
 export type ParsedLinks = z.infer<typeof ParsedLinksSchema>;
@@ -145,6 +146,8 @@ export const ParsedHtmlFactsSchema = z.object({
   // Book-direct form detection (forms whose action or fields indicate a stay booking).
   bookingFormCount: z.number().default(0),
   bookingFormActions: z.array(z.string()).default([]),
+  // Newsletter / mailing-list signup forms — excluded from enquiry-form signals.
+  newsletterFormCount: z.number().default(0),
   ctaTexts: z.array(z.string()),
 });
 export type ParsedHtmlFacts = z.infer<typeof ParsedHtmlFactsSchema>;

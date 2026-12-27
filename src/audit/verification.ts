@@ -11,6 +11,7 @@ export const SampledBookDirectFactsSchema = z.object({
   engines: z.array(z.object({ name: z.string(), url: z.string() })),
   otaBooking: z.array(z.object({ name: z.string(), url: z.string() })),
   otaReview: z.array(z.object({ name: z.string(), url: z.string() })),
+  reservationForms: z.array(z.string()),
   otherBooking: z.array(z.string()),
   enquiry: z.array(z.string()),
   lodging: z.boolean(),

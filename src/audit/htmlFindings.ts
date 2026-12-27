@@ -356,6 +356,7 @@ export function parseHtmlWithCheerio(html: string, pageUrl?: string | null): Par
     bookingEngineWidgets: [],
     otaBooking: [],
     otaReview: [],
+    reservationForms: [],
     otherBooking: [],
   };
 
@@ -409,15 +410,20 @@ export function parseHtmlWithCheerio(html: string, pageUrl?: string | null): Par
     }
 
     // Book-direct classification (see src/audit/bookDirect.ts): the href
-    // decides — a bare "Book now" label alone is never proof.
-    const bookDirectClass = classifyBookDirectHref(href, pageUrl ?? null);
+    // decides — a bare "Book now" label alone is never proof. The anchor text
+    // gates form-service links (a Google Forms link only counts when its
+    // label reads like a reservation).
+    const anchorText = $(el).text().replace(/\s+/g, ' ').trim();
+    const bookDirectClass = classifyBookDirectHref(href, pageUrl ?? null, anchorText);
     if (bookDirectClass.kind === 'onsite') pushUnique(links.onSiteBooking, bookDirectClass.url);
     else if (bookDirectClass.kind === 'engine') pushUnique(links.bookingEngines, bookDirectClass.url);
     else if (bookDirectClass.kind === 'ota-booking') pushUnique(links.otaBooking, bookDirectClass.url);
     else if (bookDirectClass.kind === 'ota-review') pushUnique(links.otaReview, bookDirectClass.url);
+    else if (bookDirectClass.kind === 'reservation-form')
+      pushUnique(links.reservationForms, bookDirectClass.url);
     else if (bookDirectClass.kind === 'other') pushUnique(links.otherBooking, bookDirectClass.url);
 
-    const visibleText = $(el).text().replace(/\s+/g, ' ').trim();
+    const visibleText = anchorText;
     const isChatDirectCta =
       CHAT_HREF_CTA_PATTERN.test(href) && visibleText.length > 0 && visibleText.length <= 80;
     const isPatternCta =
@@ -464,8 +470,11 @@ export function parseHtmlWithCheerio(html: string, pageUrl?: string | null): Par
   });
 
   // Stay-booking forms: a form whose action or fields ask for dates/guests.
+  // Field hints are whole-word matched (email_updates is NOT a check-in
+  // field), so newsletter signups never read as booking forms.
   let bookingFormCount = 0;
   const bookingFormActions: string[] = [];
+  let newsletterFormCount = 0;
   $('form').each((_, el) => {
     const action = ($(el).attr('action') || '').trim();
     const fieldHints = $(el)
@@ -487,6 +496,12 @@ export function parseHtmlWithCheerio(html: string, pageUrl?: string | null): Par
         }
         bookingFormActions.push(display.length > 160 ? `${display.slice(0, 159)}…` : display);
       }
+      return;
+    }
+    // Newsletter / mailing-list signup forms are neither booking nor enquiry paths.
+    const formText = `${fieldHints} ${$(el).text().replace(/\s+/g, ' ').trim().slice(0, 300)}`;
+    if (/newsletter|subscrib|\bupdates\b|mailing list|sign[\s_-]?up/i.test(formText)) {
+      newsletterFormCount++;
     }
   });
 
@@ -518,6 +533,7 @@ export function parseHtmlWithCheerio(html: string, pageUrl?: string | null): Par
     formCount,
     bookingFormCount,
     bookingFormActions,
+    newsletterFormCount,
     ctaTexts: ctaTexts.slice(0, 16),
   };
 }
