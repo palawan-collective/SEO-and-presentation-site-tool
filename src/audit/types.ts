@@ -277,6 +277,7 @@ export const AuditResultSchema = z.object({
   sitemapXml: z.object({
     exists: z.boolean().nullable(),
     reason: z.string().optional(),
+    url: z.string().optional(),
   }),
   speed: SpeedMetricsSchema.nullable(),
   speedReason: z.string().nullable(),

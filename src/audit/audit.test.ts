@@ -1332,6 +1332,60 @@ test('REPORT ACCURACY: fb.com and fb.me links count as Facebook links', () => {
   assert.equal(parsed.links.instagram.length, 1);
 });
 
+test('REPORT ACCURACY: sitemap declared via a Sitemap: line in robots.txt is checked through the safe fetch', async () => {
+  const audit = await executeFullSiteAudit('https://robots-sitemap.example/', {
+    deps: {
+      validateUrl: async (u) => new URL(u),
+      fetchHtml: async (u) => {
+        if (u.endsWith('/robots.txt')) {
+          return {
+            finalUrl: u,
+            statusCode: 200,
+            ttfbMs: 10,
+            bytes: 90,
+            text: 'User-agent: *\nAllow: /\n# Sitemap: https://robots-sitemap.example/commented-out.xml\nSitemap: https://robots-sitemap.example/maps/index.xml',
+            contentType: 'text/plain',
+          };
+        }
+        if (u.endsWith('/sitemap.xml')) {
+          return {
+            finalUrl: u,
+            statusCode: 404,
+            ttfbMs: 10,
+            bytes: 0,
+            text: 'Not found',
+            contentType: 'text/plain',
+          };
+        }
+        if (u.endsWith('/maps/index.xml')) {
+          return {
+            finalUrl: u,
+            statusCode: 200,
+            ttfbMs: 10,
+            bytes: 60,
+            text: '<urlset><url><loc>https://robots-sitemap.example/tours</loc></url></urlset>',
+            contentType: 'application/xml',
+          };
+        }
+        return {
+          finalUrl: 'https://robots-sitemap.example/',
+          statusCode: 200,
+          ttfbMs: 110,
+          bytes: 320,
+          text: '<!doctype html><html lang="en"><head><title>Robots Sitemap Resort</title></head><body><h1>Welcome</h1><p>Enough body copy for a normal classification in this test fixture page.</p></body></html>',
+          contentType: 'text/html',
+        };
+      },
+      runSpeed: async () => ({ speed: null, reason: 'Skipped in unit test' }),
+    },
+  });
+
+  assert.equal(audit.sitemapXml.exists, true);
+  assert.equal(audit.sitemapXml.url, 'https://robots-sitemap.example/maps/index.xml');
+  assert.match(audit.sitemapXml.reason ?? '', /robots\.txt/);
+  assert.equal(audit.findings.find((f) => f.id === 'seo-sitemap')?.status, 'pass');
+});
+
 
 test('BATCH 4: validateNumbersGrounded and generateWalkthrough retry + needsReview fallback', async () => {
   const groundedOutput: WalkthroughData = {

@@ -1298,6 +1298,51 @@ export async function executeFullSiteAudit(
             exists: looksXml,
             reason: looksXml ? undefined : `No valid sitemap.xml (HTTP ${sitemapResp.statusCode})`,
           };
+
+          // Fall back to the Sitemap: lines declared in robots.txt (same
+          // SSRF-safe fetch path as every other audit request).
+          if (!looksXml && state.robotsContent) {
+            const robotsSitemapUrls = state.robotsContent
+              .split(/\r?\n/)
+              .map((line) => line.split('#')[0].trim())
+              .filter((line) => /^sitemap:/i.test(line))
+              .map((line) => line.slice(line.indexOf(':') + 1).trim())
+              .filter(Boolean)
+              .slice(0, 3);
+
+            for (const candidate of robotsSitemapUrls) {
+              if (deadlineController.signal.aborted) break;
+              let candidateUrl: string;
+              try {
+                candidateUrl = new URL(candidate, originUrl).toString();
+              } catch {
+                continue;
+              }
+              try {
+                const candResp = await fetchHtml(candidateUrl, {
+                  timeoutMs: 10000,
+                  maxBytes: 2 * 1024 * 1024,
+                  maxRedirects: 3,
+                  signal: deadlineController.signal,
+                });
+                const candLooksXml =
+                  candResp.statusCode >= 200 &&
+                  candResp.statusCode < 300 &&
+                  (/<(urlset|sitemapindex)\b/i.test(candResp.text) ||
+                    /xml/i.test(candResp.contentType));
+                if (candLooksXml) {
+                  state.sitemapXml = {
+                    exists: true,
+                    url: candidateUrl,
+                    reason: `Found via Sitemap: line in robots.txt (${candidateUrl})`,
+                  };
+                  break;
+                }
+              } catch {
+                // Try the next declared sitemap URL
+              }
+            }
+          }
         } catch (err) {
           if (!deadlineController.signal.aborted) {
             state.sitemapXml = {
