@@ -40,6 +40,7 @@ export interface ApplyRepoCliOptions {
   outDir: string | null;
   branch: string;
   dryRun: boolean;
+  trustRepo: boolean;
 }
 
 export interface CommandResult {
@@ -60,6 +61,7 @@ export interface ApplyRepoResult {
   dryRun: boolean;
   applied: boolean;
   abortedReason: string | null;
+  buildVerified: boolean;
   plan: ApplyPlan;
   appliedFiles: Array<{ path: string; operation: string; findingId: string; reason: string }>;
   skippedFiles: Array<{ path: string; reason: string }>;
@@ -116,6 +118,7 @@ export function parseApplyCliArgs(argv: string[]): ApplyRepoCliOptions | { help:
     outDir: getFlag('out') || null,
     branch: (getFlag('branch') || defaultFixBranchName()).trim(),
     dryRun,
+    trustRepo: argv.includes('--trust-repo'),
   };
 }
 
@@ -193,8 +196,9 @@ function buildDraftPrBody(params: {
   plan: ApplyPlan;
   appliedFiles: Array<{ path: string; operation: string; findingId: string; reason: string }>;
   skippedFiles: Array<{ path: string; reason: string }>;
+  buildVerified: boolean;
 }): string {
-  const { bundle, plan, appliedFiles, skippedFiles } = params;
+  const { bundle, plan, appliedFiles, skippedFiles, buildVerified } = params;
   const beforeOverall =
     plan.beforeScore !== null ? `${plan.beforeScore}/100` : 'Incomplete';
   const beforeSecurity =
@@ -207,6 +211,9 @@ function buildDraftPrBody(params: {
     `- **Before Overall Score:** ${beforeOverall}`,
     `- **Before Passive Security Score:** ${beforeSecurity}`,
     `- **Verification Required:** Re-run audit against preview URL to confirm`,
+    !buildVerified
+      ? `- **Not build-verified:** the target repository's lint/build checks were skipped because \`--trust-repo\` was not passed (running those scripts executes the target repo's own code). Review the CI checks on this PR before merging.`
+      : `- **Build-verified:** the target repository's lint/build checks ran and passed locally before this PR was opened.`,
     '',
     '### Findings Addressed in This Draft PR',
     '',
@@ -337,6 +344,7 @@ export async function executeApplyRepoFixes(options: {
   branch?: string;
   dryRun?: boolean;
   outDir?: string | null;
+  trustRepo?: boolean;
   deps?: {
     cloneSource?: string;
     execCommand?: ExecCommandFn;
@@ -352,6 +360,10 @@ export async function executeApplyRepoFixes(options: {
   const repo = validateRepoSlug(options.repo);
   const branch = validateFixBranchName(options.branch || defaultFixBranchName());
   const dryRun = options.dryRun !== false;
+  // Running the target repo's lint/build executes the repo's own scripts —
+  // arbitrary code on this machine. Only run them when the operator passes
+  // --trust-repo; otherwise the PR is opened marked "not build-verified".
+  const trustRepo = options.trustRepo === true;
   const bundle = loadBundleOrAuditPayload(options.bundle);
   const audit = bundle.audit ?? null;
   if (!audit) {
@@ -434,6 +446,7 @@ export async function executeApplyRepoFixes(options: {
       plan,
       appliedFiles,
       skippedFiles,
+      buildVerified: trustRepo,
     });
 
     if (options.outDir) {
@@ -453,6 +466,7 @@ export async function executeApplyRepoFixes(options: {
         dryRun: true,
         applied: false,
         abortedReason: null,
+        buildVerified: trustRepo,
         plan,
         appliedFiles,
         skippedFiles,
@@ -469,6 +483,7 @@ export async function executeApplyRepoFixes(options: {
         dryRun: false,
         applied: false,
         abortedReason: 'No safe allowlisted changes applied cleanly; aborting without PR.',
+        buildVerified: false,
         plan,
         appliedFiles,
         skippedFiles,
@@ -495,7 +510,13 @@ export async function executeApplyRepoFixes(options: {
       pkgJson = null;
     }
 
-    if (pkgJson?.scripts) {
+    if (!trustRepo && pkgJson?.scripts && (pkgJson.scripts.lint || pkgJson.scripts.build)) {
+      console.warn(
+        '[TourForge fix:repo] Warning: skipping repo lint/build because --trust-repo was not passed (those scripts run the target repo\'s own code). The PR will be marked "not build-verified".'
+      );
+    }
+
+    if (trustRepo && pkgJson?.scripts) {
       const hasDeps =
         Object.keys(pkgJson.dependencies ?? {}).length > 0 ||
         Object.keys(pkgJson.devDependencies ?? {}).length > 0;
@@ -510,6 +531,7 @@ export async function executeApplyRepoFixes(options: {
             dryRun: false,
             applied: false,
             abortedReason: `Dependency install failed before verification; branch discarded: ${redactSecretsFromText(ciRes.stderr || ciRes.stdout).slice(0, 400)}`,
+            buildVerified: false,
             plan,
             appliedFiles,
             skippedFiles,
@@ -530,6 +552,7 @@ export async function executeApplyRepoFixes(options: {
             dryRun: false,
             applied: false,
             abortedReason: `Repo lint failed; branch discarded with no push: ${redactSecretsFromText(lintRes.stderr || lintRes.stdout).slice(0, 400)}`,
+            buildVerified: false,
             plan,
             appliedFiles,
             skippedFiles,
@@ -550,6 +573,7 @@ export async function executeApplyRepoFixes(options: {
             dryRun: false,
             applied: false,
             abortedReason: `Repo build failed; branch discarded with no push: ${redactSecretsFromText(buildRes.stderr || buildRes.stdout).slice(0, 400)}`,
+            buildVerified: false,
             plan,
             appliedFiles,
             skippedFiles,
@@ -628,6 +652,7 @@ export async function executeApplyRepoFixes(options: {
       dryRun: false,
       applied: true,
       abortedReason: null,
+      buildVerified: trustRepo,
       plan,
       appliedFiles,
       skippedFiles,
@@ -655,6 +680,9 @@ Options:
   --out <dir>           Write apply-plan.json, apply-diff.patch, and pr-body.md
   --dry-run             Plan and print diff without pushing or opening a PR (default)
   --apply               Commit, push fix branch, run repo checks, and open a Draft PR via gh
+  --trust-repo          Run the target repo's npm ci / lint / build checks. Those scripts
+                        execute the target repo's own code — only pass this for repos you
+                        trust. Without it the PR is marked "not build-verified".
 `);
     process.exit(0);
   }
@@ -673,10 +701,13 @@ Options:
     branch: parsed.branch,
     dryRun: parsed.dryRun,
     outDir: parsed.outDir,
+    trustRepo: parsed.trustRepo,
   });
 
   console.log(`=== TourForge Apply Plan (${result.dryRun ? 'DRY RUN' : 'APPLY'}) ===`);
-  console.log(`Repo: ${result.repo} | Branch: ${result.branch}`);
+  console.log(
+    `Repo: ${result.repo} | Branch: ${result.branch} | Build-verified: ${result.buildVerified ? 'yes' : 'NO (repo lint/build skipped; pass --trust-repo to run them)'}`
+  );
   console.log(`Safe planned actions: ${result.plan.safeActionsCount} | Applied: ${result.appliedFiles.length} | Skipped/Unhandled: ${result.skippedFiles.length + result.plan.unhandledFindings.length}`);
 
   if (result.skippedFiles.length > 0) {

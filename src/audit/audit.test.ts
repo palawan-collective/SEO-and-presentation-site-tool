@@ -2928,12 +2928,14 @@ test('APPLY REPO FIXES INTEGRATION: bare git fixture supports --dry-run, --apply
     });
     assert.equal(applyRes.applied, true);
     assert.equal(applyRes.prUrl, 'https://github.com/agency/client-site/pull/42');
+    assert.equal(applyRes.buildVerified, false);
     assert.equal(prCalls.length, 1);
     const prCallArgs = prCalls[0];
     assert.equal(prCallArgs.branch, 'fix/tourforge-2026-11-23');
     assert.match(prCallArgs.body, /Before Overall Score:/);
     assert.match(prCallArgs.body, /Before Passive Security Score:/);
     assert.match(prCallArgs.body, /Re-run audit against preview URL to confirm/);
+    assert.match(prCallArgs.body, /Not build-verified/);
 
     const headsAfterApply = (await runGit(['ls-remote', '--heads', bareDir], tmpRoot)).stdout;
     assert.equal(headsAfterApply.includes('refs/heads/fix/tourforge-2026-11-23'), true);
@@ -2969,6 +2971,7 @@ test('APPLY REPO FIXES INTEGRATION: bare git fixture supports --dry-run, --apply
       bundle: bundle as unknown as Record<string, unknown>,
       branch: 'fix/tourforge-fail-check',
       dryRun: false,
+      trustRepo: true, // opt in so the fixture's failing build script actually runs
       deps: {
         cloneSource: cloneUrl,
         createDraftPr: async () => {
