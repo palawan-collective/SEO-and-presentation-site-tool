@@ -28,5 +28,5 @@ export function assertHuman(actor: Actor) { if (actor.role !== 'human' || actor.
 export function stripCredentials(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripCredentials);
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !/^(?:apiKey|captureToken|password|authorization|credentials|aiSettings|settings|access_token|refresh_token)$/i.test(key)).map(([key, v]) => [key, stripCredentials(v)]));
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !/^(?:apiKey|captureToken|password|authorization|credentials|aiSettings|settings|access_token|refresh_token|token|secret|privateKey)$/i.test(key)).map(([key, v]) => [key, stripCredentials(v)]));
 }

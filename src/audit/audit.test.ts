@@ -112,6 +112,7 @@ import {
   mergeVercelJsonConfig,
   redactSecretsFromText,
 } from '../fix/plan';
+import { stripCredentials } from '../../backoffice/model';
 import { parseCliArgs } from '../../scripts/agent-audit';
 import {
   executeApplyRepoFixes,
@@ -2430,6 +2431,36 @@ test('SECURITY: invalid/expiring TLS certificates produce clear findings and pro
     false
   );
   assert.equal(isTlsCertificateError(new Error('getaddrinfo ENOTFOUND cert-site.example')), false);
+});
+
+test('SECURITY: stripCredentials removes token, secret and privateKey keys from bundles', () => {
+  const input = {
+    project: { clientName: 'Resort', token: 'tok_live_123' },
+    apiKey: 'key-1',
+    captureToken: 'cap-1',
+    token: 'tok-2',
+    secret: 'shhh',
+    privateKey: '-----BEGIN RSA PRIVATE KEY-----',
+    access_token: 'at',
+    refresh_token: 'rt',
+    settings: { nestedToken: 'kept-structure-stripped: { token: 1 }' },
+    keep: { token: 'stripped-nested', safe: 'value' },
+    list: [{ token: 'stripped-in-list', ok: 1 }],
+  };
+  const stripped = stripCredentials(input) as Record<string, unknown>;
+  assert.equal('apiKey' in stripped, false);
+  assert.equal('captureToken' in stripped, false);
+  assert.equal('token' in stripped, false);
+  assert.equal('secret' in stripped, false);
+  assert.equal('privateKey' in stripped, false);
+  assert.equal('access_token' in stripped, false);
+  assert.equal('refresh_token' in stripped, false);
+  assert.equal('keep' in stripped, true);
+  assert.equal('token' in (stripped.keep as Record<string, unknown>), false);
+  assert.equal((stripped.keep as Record<string, unknown>).safe, 'value');
+  assert.equal('token' in (stripped.list as Array<Record<string, unknown>>)[0], false);
+  // captureToken is still stripped by its own name, not by the generic token rule
+  assert.equal((stripped.project as Record<string, unknown>).clientName, 'Resort');
 });
 
 test('PASSIVE SECURITY SCORECARD: computes SecurityScore weight (10%), <50% insufficient-data exclusion, and <70% provisional rule', () => {
