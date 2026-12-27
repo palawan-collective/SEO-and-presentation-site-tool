@@ -1267,6 +1267,57 @@ test('BATCH 4: seo-robots, contact weights, speed-images-alt category, and CTA_P
   assert.equal(disallowRobots?.weight, 5);
 });
 
+test('REPORT ACCURACY: alt="" is a valid decorative image; only a missing alt attribute counts', () => {
+  const parsed = parseHtmlWithCheerio(
+    '<html><body>' +
+      '<img src="/hero.jpg" alt="Sunset over Bacuit Bay">' +
+      '<img src="/divider.png" alt="">' +
+      '<img src="/decoration.svg" alt="">  ' +
+      '<img src="/wave.svg">' +
+      '</body></html>'
+  );
+  assert.equal(parsed.imagesTotal, 4);
+  assert.equal(parsed.imagesMissingAlt, 1);
+
+  const findings = buildAutomatedFindings({
+    isHttps: true,
+    fetchError: null,
+    ttfbMs: 320,
+    ttfbSampleCount: 3,
+    parsed,
+    robotsTxt: { exists: true, allowsIndexing: true },
+    sitemapXml: { exists: true },
+    speed: null,
+    speedReason: 'Skipped',
+  });
+  const altFinding = findings.find((f) => f.id === 'speed-images-alt');
+  assert.equal(altFinding?.status, 'warn');
+  assert.match(altFinding?.evidence ?? '', /1 of 4/);
+
+  const allDecorative = parseHtmlWithCheerio(
+    '<html><body>' +
+      '<img src="/a.jpg" alt="Boat">' +
+      '<img src="/b.png" alt="">' +
+      '</body></html>'
+  );
+  assert.equal(allDecorative.imagesMissingAlt, 0);
+  assert.equal(
+    buildAutomatedFindings({
+      isHttps: true,
+      fetchError: null,
+      ttfbMs: 320,
+      ttfbSampleCount: 3,
+      parsed: allDecorative,
+      robotsTxt: { exists: true, allowsIndexing: true },
+      sitemapXml: { exists: true },
+      speed: null,
+      speedReason: 'Skipped',
+    }).find((f) => f.id === 'speed-images-alt')?.status,
+    'pass'
+  );
+});
+
+
 test('BATCH 4: validateNumbersGrounded and generateWalkthrough retry + needsReview fallback', async () => {
   const groundedOutput: WalkthroughData = {
     title: 'Faster Bookings for El Nido Resort',

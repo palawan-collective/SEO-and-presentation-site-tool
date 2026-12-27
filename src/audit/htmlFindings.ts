@@ -286,7 +286,9 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
   let imagesMissingAlt = 0;
   imgs.each((_, el) => {
     const alt = $(el).attr('alt');
-    if (alt === undefined || alt.trim() === '') {
+    // alt="" is the valid, accessible way to mark a purely decorative image —
+    // only a missing alt attribute counts as a problem.
+    if (alt === undefined) {
       imagesMissingAlt++;
     }
   });
