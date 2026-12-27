@@ -220,34 +220,55 @@ export async function fetchWithSsrfProtection(
   }
 }
 
-function parseRobotsAllowsIndexing(robotsContent: string): boolean {
-  const lines = robotsContent.split(/\r?\n/);
-  let appliesToAll = false;
-  let hasWildcardDisallowAll = false;
-  let hasWildcardAllowRoot = false;
+export function parseRobotsAllowsIndexing(robotsContent: string): boolean {
+  // Robots.txt groups: several consecutive User-agent lines share one rule
+  // set. A blanket "Disallow: /" inside a group that includes the * agent
+  // blocks indexing even when the * line is not the only agent in the group.
+  const groups: Array<{
+    appliesToAll: boolean;
+    rules: Array<{ type: 'allow' | 'disallow'; path: string }>;
+  }> = [];
+  let current: { appliesToAll: boolean; rules: Array<{ type: 'allow' | 'disallow'; path: string }> } | null =
+    null;
+  let lastLineWasAgent = false;
 
-  for (const rawLine of lines) {
+  for (const rawLine of robotsContent.split(/\r?\n/)) {
     const clean = rawLine.split('#')[0].trim();
-    if (!clean) continue;
+    if (!clean) {
+      lastLineWasAgent = false;
+      continue;
+    }
     const colonIdx = clean.indexOf(':');
     if (colonIdx === -1) continue;
     const directive = clean.slice(0, colonIdx).trim().toLowerCase();
     const value = clean.slice(colonIdx + 1).trim();
 
     if (directive === 'user-agent') {
-      appliesToAll = value === '*';
-    } else if (appliesToAll && directive === 'disallow') {
-      if (value === '/') {
-        hasWildcardDisallowAll = true;
+      const agent = value.toLowerCase();
+      if (!current || !lastLineWasAgent) {
+        current = { appliesToAll: agent === '*', rules: [] };
+        groups.push(current);
+      } else {
+        current.appliesToAll = current.appliesToAll || agent === '*';
       }
-    } else if (appliesToAll && directive === 'allow') {
-      if (value === '/') {
-        hasWildcardAllowRoot = true;
+      lastLineWasAgent = true;
+    } else if ((directive === 'allow' || directive === 'disallow') && current) {
+      lastLineWasAgent = false;
+      if (value) {
+        current.rules.push({ type: directive, path: value });
       }
+    } else {
+      lastLineWasAgent = false;
     }
   }
 
-  return !(hasWildcardDisallowAll && !hasWildcardAllowRoot);
+  const wildcardGroups = groups.filter((group) => group.appliesToAll);
+  const blocked = wildcardGroups.some(
+    (group) =>
+      group.rules.some((rule) => rule.type === 'disallow' && rule.path === '/') &&
+      !group.rules.some((rule) => rule.type === 'allow' && rule.path === '/')
+  );
+  return !blocked;
 }
 
 async function getRandomFreePort(): Promise<number> {

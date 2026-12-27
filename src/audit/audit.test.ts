@@ -35,6 +35,7 @@ import {
   MAX_AUDIT_PENDING,
   enqueueAudit,
   executeFullSiteAudit,
+  parseRobotsAllowsIndexing,
   resolveHtmlContentAndFindings,
 } from '../../serverAudit';
 import {
@@ -1384,6 +1385,35 @@ test('REPORT ACCURACY: sitemap declared via a Sitemap: line in robots.txt is che
   assert.equal(audit.sitemapXml.url, 'https://robots-sitemap.example/maps/index.xml');
   assert.match(audit.sitemapXml.reason ?? '', /robots\.txt/);
   assert.equal(audit.findings.find((f) => f.id === 'seo-sitemap')?.status, 'pass');
+});
+
+test('REPORT ACCURACY: robots.txt groups with several User-agent lines share one rule set', () => {
+  assert.equal(parseRobotsAllowsIndexing('User-agent: *\nDisallow: /'), false);
+  assert.equal(
+    parseRobotsAllowsIndexing('User-agent: Googlebot\nUser-agent: *\nDisallow: /'),
+    false
+  );
+  assert.equal(
+    parseRobotsAllowsIndexing('User-agent: *\nUser-agent: GPTBot\nDisallow: /'),
+    false
+  );
+  // A bot-specific block does not block indexing for everyone
+  assert.equal(
+    parseRobotsAllowsIndexing('User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nAllow: /'),
+    true
+  );
+  // Partial wildcard disallow is not a blanket block
+  assert.equal(parseRobotsAllowsIndexing('User-agent: *\nDisallow: /admin/\nAllow: /'), true);
+  // Blanket wildcard block with a per-bot Allow: / stays blocked for the wildcard group
+  assert.equal(
+    parseRobotsAllowsIndexing('User-agent: *\nDisallow: /\n\nUser-agent: Bingbot\nAllow: /'),
+    false
+  );
+  // Comments and empty rules are ignored
+  assert.equal(
+    parseRobotsAllowsIndexing('# Sitemap note\nUser-agent: *\n# disallow: /\nDisallow:\nAllow: /'),
+    true
+  );
 });
 
 
