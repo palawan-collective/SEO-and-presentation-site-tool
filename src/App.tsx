@@ -180,6 +180,7 @@ export default function App() {
   const [auditStageIndex, setAuditStageIndex] = useState(0);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [printMode, setPrintMode] = useState<'scorecard' | 'proposal'>('proposal');
+  const [isDemoData, setIsDemoData] = useState(false);
 
   // AI Mention Check & Site Analysis Agent States
   const [aiMentionCheck, setAiMentionCheck] = useState<AiMentionCheckResult | null>(null);
@@ -322,6 +323,7 @@ export default function App() {
     setAuditError(null);
     setIsAuditing(true);
     setAuditStageIndex(0);
+    setIsDemoData(false);
 
     const t1 = window.setTimeout(() => setAuditStageIndex(1), 900);
     const t2 = window.setTimeout(() => setAuditStageIndex(2), 2000);
@@ -398,7 +400,35 @@ export default function App() {
       brief: prev.brief.trim() || SAMPLE_PROJECT_BRIEF.brief,
       websiteUrl: prev.websiteUrl?.trim() || sample.audit.requestedUrl,
     }));
+    setIsDemoData(true);
     setAuditTab('scorecard');
+  };
+
+  // One-tap client demo: finished mock audit, screenshots, walkthrough and
+  // pricing, all clearly labelled sample data. Reuses the existing sample
+  // audit fixtures (src/audit/sampleAudit.ts, src/lib/sampleProject.ts).
+  const handleLoadDemoClient = () => {
+    setAuditError(null);
+    setErrorMessage(null);
+    setCaptureError(null);
+    setPageFacts(null);
+    const sampleAudit = buildSampleAudit();
+    const demoProject: ProjectBrief = {
+      ...SAMPLE_PROJECT_BRIEF,
+      websiteUrl: sampleAudit.audit.requestedUrl,
+    };
+    setProject(demoProject);
+    setScreenshots(buildSampleScreenshots());
+    setAudit(sampleAudit.audit);
+    setManualFootprint(sampleAudit.manualFootprint);
+    setAssumptions(sampleAudit.assumptions);
+    setWalkthrough(SAMPLE_WALKTHROUGH);
+    setFootprint(DEFAULT_FOOTPRINT);
+    setPricingTiers(DEFAULT_PRICING_TIERS);
+    setAiSearchLayer(buildDefaultAISearchLayer(demoProject, null, SAMPLE_WALKTHROUGH));
+    setIsDemoData(true);
+    setAuditTab('scorecard');
+    navigateToStep(2);
   };
 
   const handleOpenProspectScorecard = (prospect: ProspectEntry) => {
@@ -539,6 +569,7 @@ export default function App() {
     setManualFootprint(sampleAudit.manualFootprint);
     setAssumptions(sampleAudit.assumptions);
     setAiSearchLayer(buildDefaultAISearchLayer(nextProject, null, null));
+    setIsDemoData(true);
   };
 
   const handlePreviewSampleTour = () => {
@@ -559,6 +590,7 @@ export default function App() {
     setFootprint(DEFAULT_FOOTPRINT);
     setPricingTiers(DEFAULT_PRICING_TIERS);
     setAiSearchLayer(buildDefaultAISearchLayer(sampleProject, null, SAMPLE_WALKTHROUGH));
+    setIsDemoData(true);
     navigateToStep(4);
   };
 
@@ -568,6 +600,7 @@ export default function App() {
       if (file.size > 50 * 1024 * 1024) throw new Error('Project file exceeds the 50 MB import limit.');
       const text = await file.text();
       const raw = JSON.parse(text) as unknown;
+      setIsDemoData(false);
       const migrated = migrateImportedBundle(raw);
       const rawRecord = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
       const candidateWalkthrough = migrated.walkthrough ? migrated.walkthrough : rawRecord;
@@ -818,8 +851,16 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Theme Toggle + Settings Action */}
+          {/* Zone 3: Demo Client + Theme Toggle + Settings Action */}
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleLoadDemoClient}
+              className="inline-flex items-center gap-2 rounded-lg border border-teal-600 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-700 dark:bg-teal-950 dark:text-teal-200 dark:hover:bg-teal-900 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Load demo client</span>
+            </button>
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
@@ -840,6 +881,12 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {isDemoData && (
+        <div className="no-print border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+          Sample data — demo client (Harborcrest Dental Studio). This audit is a finished mock example, not a scan of a real website.
+        </div>
+      )}
 
       <main className="mx-auto max-w-6xl space-y-8 px-4 py-6 sm:px-6 sm:py-8">
         <ProjectRecovery bundle={projectBundle} onLoadingChange={setRecoveryLoading} onRestore={async value => {await handleImportJson(new File([JSON.stringify(value)],'saved-project.json',{type:'application/json'}),true);}} />
