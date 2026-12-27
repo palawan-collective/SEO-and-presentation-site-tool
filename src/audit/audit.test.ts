@@ -2533,6 +2533,39 @@ test('SECURITY: invalid/expiring TLS certificates produce clear findings and pro
   assert.equal(isTlsCertificateError(new Error('getaddrinfo ENOTFOUND cert-site.example')), false);
 });
 
+test('SECURITY: TLS probe runs when the HTTPS page fetch fails; bad certificate becomes a fail finding', async () => {
+  let fetchAttempts = 0;
+  let probeCalls = 0;
+  const audit = await executeFullSiteAudit('https://expired-cert.example/', {
+    deps: {
+      validateUrl: async (u) => new URL(u),
+      fetchHtml: async () => {
+        fetchAttempts++;
+        throw new Error('unable to verify the first certificate');
+      },
+      probeTls: async () => {
+        probeCalls++;
+        return {
+          protocol: null,
+          cipher: null,
+          certificateValid: false,
+          validTo: '2026-01-01T00:00:00.000Z',
+          error: 'certificate has expired',
+        };
+      },
+    },
+  });
+
+  assert.equal(fetchAttempts, 1); // the failing fetch is never retried with a relaxed certificate check
+  assert.equal(probeCalls, 1); // the TLS probe runs even though the page fetch failed
+  assert.match(audit.fetchError ?? '', /certificate/);
+  assert.equal(audit.httpStatus, null);
+  assert.equal(audit.security?.tls.certificateValid, false);
+  const certFinding = audit.findings.find((f) => f.id === 'sec-tls-certificate');
+  assert.equal(certFinding?.status, 'fail');
+  assert.match(certFinding?.evidence ?? '', /certificate has expired/);
+});
+
 test('SECURITY: stripCredentials removes token, secret and privateKey keys from bundles', () => {
   const input = {
     project: { clientName: 'Resort', token: 'tok_live_123' },

@@ -1263,6 +1263,28 @@ export async function executeFullSiteAudit(
     });
   };
 
+  // Passive single-endpoint TLS metadata inspection of the resolved HTTPS
+  // endpoint (zero port scanning). Runs after the page fetch AND after a
+  // failed page fetch: a bad certificate typically makes the content fetch
+  // fail first, and without this probe the report would show the certificate
+  // as "unknown" instead of failing it. The probe is metadata-only and never
+  // relaxes certificate validation to fetch page content.
+  const runTlsProbe = async (): Promise<void> => {
+    if (state.tlsInfo || deadlineController.signal.aborted) return;
+    const targetUrl = state.finalUrl || parsedInput.toString();
+    let isHttpsTarget = false;
+    try {
+      isHttpsTarget = new URL(targetUrl).protocol === 'https:';
+    } catch {
+      isHttpsTarget = false;
+    }
+    if (!isHttpsTarget) return;
+    const tlsProbeFn =
+      options.deps?.probeTls ?? (options.deps?.fetchHtml ? null : probePassiveTlsInfo);
+    if (!tlsProbeFn) return;
+    state.tlsInfo = await tlsProbeFn(targetUrl, deadlineController.signal).catch(() => null);
+  };
+
   const runPipeline = async (): Promise<AuditResult> => {
     try {
       const pageResp = await fetchHtml(parsedInput.toString(), {
@@ -1288,15 +1310,7 @@ export async function executeFullSiteAudit(
       }
 
       // Passive single-endpoint TLS metadata inspection (only for resolved HTTPS endpoint, zero port scanning)
-      if (state.isHttps && state.finalUrl && !deadlineController.signal.aborted) {
-        const tlsProbeFn =
-          options.deps?.probeTls ?? (options.deps?.fetchHtml ? null : probePassiveTlsInfo);
-        if (tlsProbeFn) {
-          state.tlsInfo = await tlsProbeFn(state.finalUrl, deadlineController.signal).catch(
-            () => null
-          );
-        }
-      }
+      await runTlsProbe();
 
       // Measure 2 more sequential requests to the resolved endpoint (total 3 samples, discard nothing, median)
       for (let i = 0; i < 2; i++) {
@@ -1324,6 +1338,10 @@ export async function executeFullSiteAudit(
       }
       if (!deadlineController.signal.aborted) {
         state.fetchError = err instanceof Error ? err.message : 'Unable to fetch target HTML.';
+        // The page fetch failed (for example on an invalid TLS certificate),
+        // so the success-path probe never ran. Probe TLS anyway so a bad
+        // certificate is reported as a fail instead of an unknown.
+        await runTlsProbe();
       }
     }
 
