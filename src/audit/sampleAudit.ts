@@ -27,6 +27,8 @@ export function buildSampleAudit(): {
     ogTitle: 'Harborcrest Dental Studio',
     ogDescription: 'Family dental care in North Harbor.',
     ogImage: null,
+    metaRobots: null,
+    noindex: false,
     imagesTotal: 12,
     imagesMissingAlt: 5,
     jsonLdTypes: [],

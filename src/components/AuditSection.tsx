@@ -707,6 +707,14 @@ export const AuditSection: React.FC<AuditSectionProps> = ({
                           Provisional
                         </span>
                       )}
+                      {!(scorecard.reviewsChecked ?? true) && (
+                        <span
+                          title="No Google Business Profile data was entered, so review quality was not checked."
+                          className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        >
+                          Reviews not checked
+                        </span>
+                      )}
                     </div>
                     <p className={`text-xs font-semibold ${ragTextColor(scorecard.rag)}`}>
                       {getRagLabel(scorecard.rag)}
@@ -1370,6 +1378,14 @@ export const AuditSection: React.FC<AuditSectionProps> = ({
                       <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
                         {scorecard.ignoredLeads.inquiriesLostLow} –{' '}
                         {scorecard.ignoredLeads.inquiriesLostHigh} inquiries / mo
+                      </p>
+                      <p className="mt-1 text-[11px] leading-snug text-slate-500 tabular-nums dark:text-slate-400">
+                        Rates used: slow load {scorecard.ignoredLeads.breakdownPct.slowLoad}% (
+                        {scorecard.ignoredLeads.ratesSource?.slowLoad ?? 'default'}) · missing
+                        chat/call {scorecard.ignoredLeads.breakdownPct.missingContact}% (
+                        {scorecard.ignoredLeads.ratesSource?.missingContact ?? 'default'}) · review
+                        trust {scorecard.ignoredLeads.breakdownPct.lowReviewTrust}% (
+                        {scorecard.ignoredLeads.ratesSource?.lowReviewTrust ?? 'default'})
                       </p>
                       {scorecard.ignoredLeads.revenueLostPhpLow !== null &&
                         scorecard.ignoredLeads.revenueLostPhpHigh !== null && (

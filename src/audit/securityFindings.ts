@@ -13,6 +13,7 @@ export interface PassiveTlsInfo {
   cipher?: string | null;
   certificateValid?: boolean | null;
   validTo?: string | null;
+  error?: string | null;
 }
 
 export interface PassiveSecurityInput {
@@ -917,6 +918,78 @@ export function analyzePassiveSecurity(input: PassiveSecurityInput): PassiveSecu
     );
   }
 
+  // TLS certificate validity: the probe connects with rejectUnauthorized: true,
+  // so certificateValid === false means the certificate is invalid (expired,
+  // self-signed, hostname mismatch). Page content is never fetched with an
+  // accepted invalid certificate. Warn when expiry is within 30 days.
+  if (input.isHttps === true && !blocked) {
+    const tls = input.tlsInfo ?? null;
+    if (!tls || tls.certificateValid === null || tls.certificateValid === undefined) {
+      findings.push(
+        makeSecurityFinding(
+          'sec-tls-certificate',
+          'TLS certificate validity',
+          'unknown',
+          'info',
+          3,
+          tls?.error || 'TLS certificate could not be inspected (probe unavailable).',
+          'Renew the certificate via the hosting provider or CDN if it has expired.',
+          'Expired or invalid certificates trigger full-page browser warnings and can stop bookings entirely.'
+        )
+      );
+    } else if (tls.certificateValid === false) {
+      findings.push(
+        makeSecurityFinding(
+          'sec-tls-certificate',
+          'TLS certificate validity',
+          'fail',
+          'high',
+          5,
+          `TLS certificate invalid${tls.error ? `: ${tls.error}` : ''}${
+            tls.validTo ? ` (not valid after ${tls.validTo})` : ''
+          }`,
+          'Renew or reissue the TLS certificate immediately and confirm the chain and hostname match.',
+          'Browsers show a full-page "Your connection is not private" warning, so many visitors abandon the site before it loads.'
+        )
+      );
+    } else {
+      const expiry = tls.validTo ? new Date(tls.validTo) : null;
+      const daysLeft =
+        expiry && Number.isFinite(expiry.getTime())
+          ? Math.round((expiry.getTime() - Date.now()) / 86_400_000)
+          : null;
+      if (daysLeft !== null && daysLeft <= 30) {
+        findings.push(
+          makeSecurityFinding(
+            'sec-tls-certificate',
+            'TLS certificate validity',
+            'warn',
+            'medium',
+            4,
+            `TLS certificate expires in ${daysLeft} day(s) on ${tls.validTo}`,
+            'Renew the certificate now and enable auto-renewal so the site never serves an expired certificate.',
+            'Letting the certificate lapse turns a working site into a browser warning page overnight.'
+          )
+        );
+      } else {
+        findings.push(
+          makeSecurityFinding(
+            'sec-tls-certificate',
+            'TLS certificate validity',
+            'pass',
+            'info',
+            3,
+            `TLS certificate chains to a trusted root${
+              daysLeft !== null ? `; expires in ${daysLeft} days (${tls.validTo})` : ''
+            }`,
+            'Keep auto-renewal enabled on the certificate.',
+            'A trusted, current certificate keeps visitors off browser warning screens.'
+          )
+        );
+      }
+    }
+  }
+
   const highSeverityCount = findings.filter(
     (f) => (f.status === 'fail' || f.status === 'warn') && f.severity === 'high'
   ).length;
@@ -930,6 +1003,7 @@ export function analyzePassiveSecurity(input: PassiveSecurityInput): PassiveSecu
       protocol: input.tlsInfo?.protocol ?? null,
       certificateValid: input.tlsInfo?.certificateValid ?? null,
       validTo: input.tlsInfo?.validTo ?? null,
+      error: input.tlsInfo?.error ?? null,
       hstsEnabled,
       hstsMaxAge,
     },

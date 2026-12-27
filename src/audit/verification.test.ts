@@ -4,7 +4,7 @@ import { createPublicLookup } from '../../serverFetch';
 import { resolveHtmlContent } from '../../serverAudit';
 import { comparePreviewAudits, MANUAL_VERIFICATION_CHECKS, SiteVerification } from './verification';
 import { migrateImportedBundle } from './bundleMigration';
-import { verifyNavigationLinks } from '../../serverVerification';
+import { verifyNavigationLinks, SampledNavigationPageResult } from '../../serverVerification';
 import { startBrowserProxy } from '../../serverBrowserProxy';
 import net from 'node:net';
 
@@ -48,6 +48,56 @@ test('sampled navigation distinguishes broken pages, duplicate titles and unreac
   });
   assert.equal(data.checks.find(c => c.id === 'navigation-pages')?.status, 'fail');
   assert.equal(data.checks.find(c => c.id === 'duplicate-titles')?.status, 'warn');
+});
+
+test('sampled pages get title, description, H1 and noindex checks naming each problem page', async () => {
+  const data = verification();
+  data.links = [
+    'https://example.com/tours',
+    'https://example.com/about',
+    'https://example.com/hidden',
+  ].map(url => ({ url, status: null, title: '' }));
+  const page = (
+    statusCode: number,
+    text: string,
+    headers?: Record<string, string>
+  ): SampledNavigationPageResult => ({ statusCode, contentType: 'text/html', text, headers });
+  await verifyNavigationLinks(data, async url => {
+    if (url.endsWith('/tours')) {
+      return page(
+        200,
+        '<html><head><title>El Nido Island Hopping Tours &amp; Private Boat Charters</title><meta name="description" content="Private island hopping tours in El Nido with licensed boats, certified guides and beachfront pickup included in every charter booking."></head><body><h1>Island Hopping Tours</h1></body></html>',
+        {}
+      );
+    }
+    if (url.endsWith('/about')) {
+      return page(
+        200,
+        '<html><head><title>About</title></head><body><h1>Our story</h1><h1>Duplicated headline</h1></body></html>',
+        {}
+      );
+    }
+    return page(
+      200,
+      '<html><head><title>Staging area</title></head><body></body></html>',
+      { 'x-robots-tag': 'noindex, follow' }
+    );
+  });
+
+  const byId = (id: string) => data.checks.find(c => c.id === id);
+  assert.equal(byId('navigation-title-length')?.status, 'warn');
+  assert.match(byId('navigation-title-length')?.evidence ?? '', /\/about \(5 chars\)/);
+  assert.match(byId('navigation-meta-description')?.evidence ?? '', /\/about/);
+  assert.equal(byId('navigation-meta-description')?.status, 'fail');
+  assert.match(byId('navigation-h1')?.evidence ?? '', /\/about \(2 H1 tags\)/);
+  assert.match(byId('navigation-h1')?.evidence ?? '', /\/hidden \(no H1\)/);
+  assert.equal(byId('navigation-h1')?.status, 'fail');
+  assert.match(byId('navigation-noindex')?.evidence ?? '', /\/hidden/);
+  assert.equal(byId('navigation-noindex')?.status, 'fail');
+  // The clean page is listed as measured, and link facts were recorded
+  assert.equal(data.links[0]?.titleLength, 52);
+  assert.equal(data.links[0]?.h1Count, 1);
+  assert.equal(data.links[0]?.noindex, false);
 });
 
 test('import retains real screenshots and rejects active-content image payloads', () => {

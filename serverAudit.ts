@@ -220,34 +220,55 @@ export async function fetchWithSsrfProtection(
   }
 }
 
-function parseRobotsAllowsIndexing(robotsContent: string): boolean {
-  const lines = robotsContent.split(/\r?\n/);
-  let appliesToAll = false;
-  let hasWildcardDisallowAll = false;
-  let hasWildcardAllowRoot = false;
+export function parseRobotsAllowsIndexing(robotsContent: string): boolean {
+  // Robots.txt groups: several consecutive User-agent lines share one rule
+  // set. A blanket "Disallow: /" inside a group that includes the * agent
+  // blocks indexing even when the * line is not the only agent in the group.
+  const groups: Array<{
+    appliesToAll: boolean;
+    rules: Array<{ type: 'allow' | 'disallow'; path: string }>;
+  }> = [];
+  let current: { appliesToAll: boolean; rules: Array<{ type: 'allow' | 'disallow'; path: string }> } | null =
+    null;
+  let lastLineWasAgent = false;
 
-  for (const rawLine of lines) {
+  for (const rawLine of robotsContent.split(/\r?\n/)) {
     const clean = rawLine.split('#')[0].trim();
-    if (!clean) continue;
+    if (!clean) {
+      lastLineWasAgent = false;
+      continue;
+    }
     const colonIdx = clean.indexOf(':');
     if (colonIdx === -1) continue;
     const directive = clean.slice(0, colonIdx).trim().toLowerCase();
     const value = clean.slice(colonIdx + 1).trim();
 
     if (directive === 'user-agent') {
-      appliesToAll = value === '*';
-    } else if (appliesToAll && directive === 'disallow') {
-      if (value === '/') {
-        hasWildcardDisallowAll = true;
+      const agent = value.toLowerCase();
+      if (!current || !lastLineWasAgent) {
+        current = { appliesToAll: agent === '*', rules: [] };
+        groups.push(current);
+      } else {
+        current.appliesToAll = current.appliesToAll || agent === '*';
       }
-    } else if (appliesToAll && directive === 'allow') {
-      if (value === '/') {
-        hasWildcardAllowRoot = true;
+      lastLineWasAgent = true;
+    } else if ((directive === 'allow' || directive === 'disallow') && current) {
+      lastLineWasAgent = false;
+      if (value) {
+        current.rules.push({ type: directive, path: value });
       }
+    } else {
+      lastLineWasAgent = false;
     }
   }
 
-  return !(hasWildcardDisallowAll && !hasWildcardAllowRoot);
+  const wildcardGroups = groups.filter((group) => group.appliesToAll);
+  const blocked = wildcardGroups.some(
+    (group) =>
+      group.rules.some((rule) => rule.type === 'disallow' && rule.path === '/') &&
+      !group.rules.some((rule) => rule.type === 'allow' && rule.path === '/')
+  );
+  return !blocked;
 }
 
 async function getRandomFreePort(): Promise<number> {
@@ -525,6 +546,85 @@ export function enqueueAudit(
 }
 
 const JS_SHELL_HARD_CAP_MS = 45_000;
+
+function sampledPagePath(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.pathname || '/'}${u.search}`;
+  } catch {
+    return url.length > 48 ? `${url.slice(0, 45)}...` : url;
+  }
+}
+
+// Same thresholds as the on-page findings: title 30–60 (warn to 75), meta
+// description 70–160 (warn to 200), exactly one H1, and no noindex anywhere.
+export function summarizeSampledPageProblems(
+  links: NonNullable<AuditResult['verification']>['links']
+): Record<string, string> {
+  const sampled = links.filter(
+    (l) => l.status !== null && l.status < 400 && typeof l.titleLength === 'number'
+  );
+  if (sampled.length === 0) return {};
+
+  const out: Record<string, string> = {};
+  const detail = (l: (typeof sampled)[number]): string => sampledPagePath(l.url);
+
+  const titleProblems = sampled.filter(
+    (l) => (l.titleLength as number) < 30 || (l.titleLength as number) > 60
+  );
+  if (titleProblems.length > 0) {
+    out['seo-title-length'] = `Sampled pages: ${titleProblems.length} of ${sampled.length} have titles outside 30–60 chars (${titleProblems
+      .slice(0, 5)
+      .map((l) => `${detail(l)} ${(l.titleLength as number) === 0 ? 'missing' : `${l.titleLength} chars`}`)
+      .join(', ')})`;
+  }
+
+  const descProblems = sampled.filter(
+    (l) =>
+      typeof l.metaDescriptionLength === 'number' &&
+      ((l.metaDescriptionLength as number) < 70 || (l.metaDescriptionLength as number) > 160)
+  );
+  if (descProblems.length > 0) {
+    out['seo-meta-description'] = `Sampled pages: ${descProblems.length} of ${sampled.length} have meta descriptions outside 70–160 chars (${descProblems
+      .slice(0, 5)
+      .map(
+        (l) =>
+          `${detail(l)} ${(l.metaDescriptionLength as number) === 0 ? 'missing' : `${l.metaDescriptionLength} chars`}`
+      )
+      .join(', ')})`;
+  }
+
+  const h1Problems = sampled.filter((l) => typeof l.h1Count === 'number' && l.h1Count !== 1);
+  if (h1Problems.length > 0) {
+    out['seo-h1-single'] = `Sampled pages: ${h1Problems.length} of ${sampled.length} have an H1 problem (${h1Problems
+      .slice(0, 5)
+      .map((l) => `${detail(l)} ${(l.h1Count as number) === 0 ? 'no H1' : `${l.h1Count} H1s`}`)
+      .join(', ')})`;
+  }
+
+  const noindexPages = sampled.filter((l) => l.noindex === true);
+  if (noindexPages.length > 0) {
+    out['seo-noindex'] = `Sampled pages: ${noindexPages.length} of ${sampled.length} carry a noindex directive (${noindexPages
+      .slice(0, 5)
+      .map(detail)
+      .join(', ')})`;
+  }
+
+  return out;
+}
+
+export function appendSampledPageEvidence(
+  findings: AuditFinding[],
+  links: NonNullable<AuditResult['verification']>['links']
+): void {
+  const summaries = summarizeSampledPageProblems(links);
+  for (const finding of findings) {
+    const extra = summaries[finding.id];
+    if (extra && !finding.evidence.includes(extra)) {
+      finding.evidence = `${finding.evidence} ${extra}`;
+    }
+  }
+}
 
 export async function renderPageWithPlaywright(
   targetUrl: string,
@@ -811,6 +911,7 @@ export interface ResolveHtmlAndFindingsInput extends ResolveHtmlContentOptions {
   sitemapXml: AuditResult['sitemapXml'];
   speed: SpeedMetrics | null;
   speedReason: string | null;
+  xRobotsTag?: string | null;
 }
 
 export async function resolveHtmlContentAndFindings(
@@ -833,12 +934,29 @@ export async function resolveHtmlContentAndFindings(
       : input.sitemapXml,
     speed: isBlocked ? null : input.speed,
     speedReason: isBlocked ? 'This site blocks automated checks' : input.speedReason,
+    xRobotsTag: input.xRobotsTag ?? null,
   });
 
   return {
     ...resolution,
     findings,
   };
+}
+
+// TLS handshake failures caused by an untrusted/expired/mismatched certificate
+// (as opposed to network failures) still prove the server presented a bad
+// certificate, so the probe reports certificateValid: false with the reason
+// instead of dropping all TLS information.
+export function isTlsCertificateError(err: unknown): boolean {
+  const code =
+    err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    /^(?:CERT|ERR_SSL|ERR_TLS)/.test(code) ||
+    /certificate|self[- ]signed/i.test(message)
+  );
 }
 
 async function probePassiveTlsInfo(
@@ -904,8 +1022,18 @@ async function probePassiveTlsInfo(
       socket.destroy();
       done(null);
     });
-    socket.on('error', () => {
+    socket.on('error', (err: Error) => {
       socket.destroy();
+      if (isTlsCertificateError(err)) {
+        done({
+          protocol: null,
+          cipher: null,
+          certificateValid: false,
+          validTo: null,
+          error: err.message,
+        });
+        return;
+      }
       done(null);
     });
     socket.on('close', () => {
@@ -1076,6 +1204,7 @@ export async function executeFullSiteAudit(
       sitemapXml,
       speed: state.speed,
       speedReason,
+      xRobotsTag: state.headers['x-robots-tag'] ?? null,
     });
 
     const security = analyzePassiveSecurity({
@@ -1091,6 +1220,7 @@ export async function executeFullSiteAudit(
     });
 
     const findings: AuditFinding[] = [...baseFindings, ...security.findings];
+    appendSampledPageEvidence(findings, state.verification?.links ?? []);
 
     const aiReadiness: AiReadinessResult = {
       robotsChecked: robotsTxt.exists !== null,
@@ -1295,6 +1425,51 @@ export async function executeFullSiteAudit(
             exists: looksXml,
             reason: looksXml ? undefined : `No valid sitemap.xml (HTTP ${sitemapResp.statusCode})`,
           };
+
+          // Fall back to the Sitemap: lines declared in robots.txt (same
+          // SSRF-safe fetch path as every other audit request).
+          if (!looksXml && state.robotsContent) {
+            const robotsSitemapUrls = state.robotsContent
+              .split(/\r?\n/)
+              .map((line) => line.split('#')[0].trim())
+              .filter((line) => /^sitemap:/i.test(line))
+              .map((line) => line.slice(line.indexOf(':') + 1).trim())
+              .filter(Boolean)
+              .slice(0, 3);
+
+            for (const candidate of robotsSitemapUrls) {
+              if (deadlineController.signal.aborted) break;
+              let candidateUrl: string;
+              try {
+                candidateUrl = new URL(candidate, originUrl).toString();
+              } catch {
+                continue;
+              }
+              try {
+                const candResp = await fetchHtml(candidateUrl, {
+                  timeoutMs: 10000,
+                  maxBytes: 2 * 1024 * 1024,
+                  maxRedirects: 3,
+                  signal: deadlineController.signal,
+                });
+                const candLooksXml =
+                  candResp.statusCode >= 200 &&
+                  candResp.statusCode < 300 &&
+                  (/<(urlset|sitemapindex)\b/i.test(candResp.text) ||
+                    /xml/i.test(candResp.contentType));
+                if (candLooksXml) {
+                  state.sitemapXml = {
+                    exists: true,
+                    url: candidateUrl,
+                    reason: `Found via Sitemap: line in robots.txt (${candidateUrl})`,
+                  };
+                  break;
+                }
+              } catch {
+                // Try the next declared sitemap URL
+              }
+            }
+          }
         } catch (err) {
           if (!deadlineController.signal.aborted) {
             state.sitemapXml = {

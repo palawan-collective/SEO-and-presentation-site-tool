@@ -66,17 +66,19 @@ Copy `.env.example` to `.env` if needed:
 ## API Endpoints
 
 ### `GET /api/health`
-Returns server liveness, resolved Chromium binary path, Node version, and process uptime.
+Returns server liveness and process uptime.
 
 **Response (`200 OK`)**
 ```json
 {
   "ok": true,
-  "chromium": "/usr/bin/chromium",
-  "node": "v22.14.0",
   "uptime": 42
 }
 ```
+
+`uptime` is the process uptime in seconds. Chromium/browser readiness and
+Node version details are part of the authenticated readiness checks, not
+this public probe; the Docker `HEALTHCHECK` relies only on the `ok` flag.
 
 ### `POST /api/audit`
 Runs SSRF-protected HTML parsing (Cheerio), 3-request median TTFB timing, `/robots.txt` + `/sitemap.xml` checks, and mobile Lighthouse audit through a concurrency-1 queue (rate-limited to 10 req/min per IP).

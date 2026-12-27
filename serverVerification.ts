@@ -46,12 +46,29 @@ export async function inspectRenderedPage(page: Page, runtimeErrors: number): Pr
   return result;
 }
 
-export async function verifyNavigationLinks(verification: SiteVerification, fetchPage: (url: string) => Promise<{ statusCode: number; text: string; contentType: string }>): Promise<void> {
+export interface SampledNavigationPageResult {
+  statusCode: number;
+  text: string;
+  contentType: string;
+  headers?: Record<string, string>;
+}
+
+const TITLE_PROBLEM = (n: number) => n < 30 || n > 60;
+const DESCRIPTION_PROBLEM = (n: number) => n < 70 || n > 160;
+
+export async function verifyNavigationLinks(verification: SiteVerification, fetchPage: (url: string) => Promise<SampledNavigationPageResult>): Promise<void> {
   await Promise.all(verification.links.map(async link => {
     try {
       const result = await fetchPage(link.url);
       link.status = result.statusCode;
-      if (/text\/html/i.test(result.contentType)) link.title = parseHtmlWithCheerio(result.text).title.slice(0, 200);
+      if (/text\/html/i.test(result.contentType)) {
+        const facts = parseHtmlWithCheerio(result.text);
+        link.title = facts.title.slice(0, 200);
+        link.titleLength = facts.titleLength;
+        link.metaDescriptionLength = facts.metaDescriptionLength;
+        link.h1Count = facts.h1Count;
+        link.noindex = facts.noindex || /noindex/i.test(result.headers?.['x-robots-tag'] ?? '');
+      }
     } catch { link.error = 'Page could not be checked; review manually.'; }
   }));
   const broken = verification.links.filter(l => l.status !== null && l.status >= 400);
@@ -60,4 +77,69 @@ export async function verifyNavigationLinks(verification: SiteVerification, fetc
   const duplicates = titles.length - new Set(titles).size;
   verification.checks.unshift({ id: 'navigation-pages', label: 'Sampled navigation pages respond successfully', status: broken.length ? 'fail' : failed.length || !verification.links.length ? 'unknown' : 'pass', evidence: `${verification.links.length} same-origin pages sampled; ${broken.length} returned HTTP errors; ${failed.length} could not be checked. A successful response does not prove a complete user journey.`, source: 'Bounded same-origin GET requests', confidence: 'high' },
     { id: 'duplicate-titles', label: 'Sampled pages have distinct titles', status: duplicates ? 'warn' : titles.length > 1 ? 'pass' : 'unknown', evidence: `${duplicates} repeated titles across ${titles.length} sampled HTML pages. JavaScript route titles may require manual verification.`, source: 'Sampled server HTML', confidence: 'medium' });
+
+  // Same on-page checks as the homepage (title, description, H1, noindex) run
+  // on each successfully sampled page, reporting which page has each problem.
+  const pagePath = (url: string): string => {
+    try {
+      const u = new URL(url);
+      return `${u.pathname || '/'}${u.search}`;
+    } catch {
+      return url.length > 48 ? `${url.slice(0, 45)}...` : url;
+    }
+  };
+  const sampled = verification.links.filter(l => l.status !== null && (l.status as number) < 400 && typeof l.titleLength === 'number');
+  if (sampled.length > 0) {
+    const rank: Record<string, number> = { pass: 0, warn: 1, fail: 2, unknown: 3 };
+    const worst = (statuses: Array<'pass' | 'warn' | 'fail'>): 'pass' | 'warn' | 'fail' =>
+      statuses.reduce<'pass' | 'warn' | 'fail'>((acc, s) => (rank[s] > rank[acc] ? s : acc), 'pass');
+
+    const titleProblems = sampled.filter(l => TITLE_PROBLEM(l.titleLength as number));
+    const descProblems = sampled.filter(l => typeof l.metaDescriptionLength === 'number' && DESCRIPTION_PROBLEM(l.metaDescriptionLength as number));
+    const descMissing = sampled.filter(l => typeof l.metaDescriptionLength !== 'number');
+    const h1Problems = sampled.filter(l => typeof l.h1Count === 'number' && l.h1Count !== 1);
+    const noindexPages = sampled.filter(l => l.noindex === true);
+
+    verification.checks.unshift({
+      id: 'navigation-noindex',
+      label: 'Sampled pages are not blocked by noindex',
+      status: noindexPages.length ? 'fail' : 'pass',
+      evidence: noindexPages.length
+        ? `noindex directive found on ${noindexPages.map(l => pagePath(l.url)).join(', ')} — these pages are excluded from search results.`
+        : `No noindex directive on any of the ${sampled.length} sampled pages.`,
+      source: 'Sampled server HTML & X-Robots-Tag headers',
+      confidence: 'high',
+    }, {
+      id: 'navigation-h1',
+      label: 'Sampled pages have a single main headline (H1)',
+      status: worst(h1Problems.map(l => ((l.h1Count as number) > 1 ? 'warn' : 'fail'))),
+      evidence: h1Problems.length
+        ? `${h1Problems.length} of ${sampled.length} sampled pages have an H1 problem: ${h1Problems.map(l => `${pagePath(l.url)} (${(l.h1Count as number) === 0 ? 'no H1' : `${l.h1Count} H1 tags`})`).join(', ')}.`
+        : `All ${sampled.length} sampled pages have exactly one H1.`,
+      source: 'Sampled server HTML',
+      confidence: 'medium',
+    }, {
+      id: 'navigation-meta-description',
+      label: 'Sampled pages have meta descriptions (70–160 chars)',
+      status: worst([
+        ...descMissing.map(() => 'fail' as const),
+        ...descProblems.map(l => (((l.metaDescriptionLength as number) > 0 && (l.metaDescriptionLength as number) <= 200) ? 'warn' as const : 'fail' as const)),
+      ]),
+      evidence: descProblems.length || descMissing.length
+        ? `${descProblems.length + descMissing.length} of ${sampled.length} sampled pages have a meta description problem: ${[...descMissing, ...descProblems].map(l => `${pagePath(l.url)} (${typeof l.metaDescriptionLength === 'number' ? (l.metaDescriptionLength === 0 ? 'missing' : `${l.metaDescriptionLength} chars`) : 'missing'})`).join(', ')}.`
+        : `All ${sampled.length} sampled pages have a 70–160 char meta description.`,
+      source: 'Sampled server HTML',
+      confidence: 'medium',
+    }, {
+      id: 'navigation-title-length',
+      label: 'Sampled pages have page titles (30–60 chars)',
+      status: worst(titleProblems.map(l => (((l.titleLength as number) > 0 && (l.titleLength as number) <= 75) ? 'warn' : 'fail'))),
+      evidence: titleProblems.length
+        ? `${titleProblems.length} of ${sampled.length} sampled pages have titles outside 30–60 chars: ${titleProblems.map(l => `${pagePath(l.url)} (${(l.titleLength as number) === 0 ? 'missing' : `${l.titleLength} chars`})`).join(', ')}.`
+        : `All ${sampled.length} sampled pages have a 30–60 char title.`,
+      source: 'Sampled server HTML',
+      confidence: 'medium',
+    });
+  }
+
 }

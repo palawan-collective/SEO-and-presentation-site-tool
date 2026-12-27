@@ -114,6 +114,14 @@ export const PrintScorecardView: React.FC<PrintScorecardViewProps> = ({
                 Provisional
               </span>
             )}
+            {!(scorecard.reviewsChecked ?? true) && (
+              <span
+                title="No Google Business Profile data was entered, so review quality was not checked."
+                className="rounded border border-slate-400 bg-slate-100 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-slate-700"
+              >
+                Reviews not checked
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -291,6 +299,14 @@ export const PrintScorecardView: React.FC<PrintScorecardViewProps> = ({
                       </strong>
                     </>
                   )}
+              </p>
+              <p className="text-[9px] text-slate-500">
+                Rates used: slow load {scorecard.ignoredLeads.breakdownPct.slowLoad}% (
+                {scorecard.ignoredLeads.ratesSource?.slowLoad ?? 'default'}) · chat/call{' '}
+                {scorecard.ignoredLeads.breakdownPct.missingContact}% (
+                {scorecard.ignoredLeads.ratesSource?.missingContact ?? 'default'}) · review trust{' '}
+                {scorecard.ignoredLeads.breakdownPct.lowReviewTrust}% (
+                {scorecard.ignoredLeads.ratesSource?.lowReviewTrust ?? 'default'})
               </p>
               <p className="text-[9px] text-slate-500">{scorecard.ignoredLeads.disclaimer}</p>
             </div>

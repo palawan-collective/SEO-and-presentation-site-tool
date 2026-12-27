@@ -12,6 +12,7 @@ import {
   AUDIT_CATEGORIES,
   createDefaultAssumptions,
   createEmptyManualFootprint,
+  AuditFinding,
   AuditResult,
 } from './types';
 import {
@@ -33,9 +34,13 @@ import {
 import {
   AuditJobSkippedError,
   MAX_AUDIT_PENDING,
+  appendSampledPageEvidence,
   enqueueAudit,
   executeFullSiteAudit,
+  isTlsCertificateError,
+  parseRobotsAllowsIndexing,
   resolveHtmlContentAndFindings,
+  summarizeSampledPageProblems,
 } from '../../serverAudit';
 import {
   buildOutreachSummary,
@@ -107,6 +112,7 @@ import {
   mergeVercelJsonConfig,
   redactSecretsFromText,
 } from '../fix/plan';
+import { stripCredentials } from '../../backoffice/model';
 import { parseCliArgs } from '../../scripts/agent-audit';
 import {
   executeApplyRepoFixes,
@@ -152,6 +158,8 @@ function makeMinimalAudit(findings: AuditResult['findings']): AuditResult {
       ogTitle: 'Example Island Resort',
       ogDescription: 'Beachfront villas',
       ogImage: 'https://example-resort.ph/hero.jpg',
+      metaRobots: null,
+      noindex: false,
       imagesTotal: 8,
       imagesMissingAlt: 0,
       jsonLdTypes: ['Hotel'],
@@ -503,6 +511,24 @@ test('computeIgnoredLeadsEstimate hides when monthlyVisitors is unknown and comp
   assert.equal(shown.inquiriesLostHigh, 5.6); // 4 * 1.4
   assert.equal(shown.revenueLostPhpLow, 12000);
   assert.equal(shown.revenueLostPhpHigh, 28000);
+
+  // Loss-rate provenance: all three rates came from defaults here
+  assert.deepEqual(shown.ratesSource, {
+    slowLoad: 'default',
+    missingContact: 'default',
+    lowReviewTrust: 'default',
+  });
+
+  // User-entered rates are marked custom
+  assumptions.slowLoadLossPct = 15;
+  assumptions.lowReviewTrustLossPct = 0;
+  const custom = computeIgnoredLeadsEstimate(findings, manual, assumptions);
+  assert.deepEqual(custom.ratesSource, {
+    slowLoad: 'custom',
+    missingContact: 'default',
+    lowReviewTrust: 'custom',
+  });
+  assert.equal(custom.effectiveLossPct, 25); // 15 (custom slow) + 10 (default contact) + 0 (custom review)
 });
 
 test('migrateImportedBundle loads v1 JSON without audit fields and walkthrough schema validates findingRefs', () => {
@@ -614,7 +640,11 @@ test('PATCH: <50% measured category shows Insufficient data and is excluded from
   const outreach = buildOutreachSummary('Example Island Resort', 'https://example-resort.ph', card);
   assert.equal(outreach.includes('[Provisional]'), false);
   assert.equal(outreach.includes('Add Google Business Profile data for a final grade.'), false);
-  assert.ok(outreach.includes('50/100 (preliminary, based on your public website)'));
+  assert.ok(
+    outreach.includes(
+      '50/100 (preliminary, based on your public website — reviews not checked)'
+    )
+  );
 });
 
 test('PATCH: TTFB thresholds (<=800 pass, <=1800 warn, >1800 fail) and expanded CTA & client name rules', () => {
@@ -745,6 +775,17 @@ test('SECURITY: constant-time bearer token compare and rate limiter pruning', ()
   assert.equal(limiter.check('audit:3.3.3.3', 2, 70_200), true);
   assert.equal(limiter.check('audit:4.4.4.4', 2, 70_300), true);
   assert.equal(limiter.size(), 3);
+
+  // Eviction removes the least recently used key, not the first-inserted one
+  const lru = new SlidingWindowRateLimiter({ windowMs: 60_000, maxKeys: 2 });
+  assert.equal(lru.check('a', 10, 1000), true);
+  assert.equal(lru.check('b', 10, 2000), true);
+  assert.equal(lru.check('a', 10, 3000), true); // 'a' touched again: most recently used
+  assert.equal(lru.check('c', 10, 4000), true); // evicts 'b' (LRU), keeps 'a'
+  assert.equal(lru.size(), 2);
+  assert.equal(lru.check('a', 2, 5000), false); // 'a' kept its hit history (2 hits >= limit 2)
+  assert.equal(lru.check('b', 1, 6000), true); // 'b' starts a fresh bucket after eviction
+  assert.equal(lru.check('b', 1, 6100), false);
 });
 
 test('BATCH 2: Cloudflare challenge page (HTTP 200 and HTTP 403) sets contentSource blocked and marks checks unknown', async () => {
@@ -814,6 +855,102 @@ test('BATCH 2: Cloudflare challenge page (HTTP 200 and HTTP 403) sets contentSou
   assert.equal(res403.contentSource, 'blocked');
   assert.equal(res403.auditNotes[0]?.code, 'bot-wall');
   assert.equal(res403.findings.find((f) => f.id === 'seo-robots')?.status, 'unknown');
+});
+
+test('REPORT ACCURACY: body-text bot-wall signal only fires on short challenge-like pages', () => {
+  const normalWithCaptcha = `<!doctype html>
+  <html lang="en">
+    <head><title>Island Hopping Tours | Palawan Adventures</title></head>
+    <body>
+      <h1>Island Hopping Tours</h1>
+      <p>Our booking form is protected by reCAPTCHA and your details stay private.</p>
+      ${'<p>Guests love our Palawan lagoon cruises, grilled seafood lunches, and sunset paddles between the limestone cliffs of Bacuit Bay every single day.</p>'.repeat(40)}
+    </body>
+  </html>`;
+  const normalInspection = inspectHtmlContent(normalWithCaptcha, 200);
+  assert.equal(normalInspection.classification, 'normal');
+
+  const shortChallengeNoTitle = `<!doctype html>
+  <html><body><div class="challenge">Please complete the captcha to continue. Verify you are human to access this site.</div></body></html>`;
+  assert.equal(inspectHtmlContent(shortChallengeNoTitle, 200).classification, 'bot-wall');
+
+  // Title and HTTP status signals stay unconditional
+  assert.equal(
+    inspectHtmlContent('<html><head><title>Just a moment...</title></head></html>', 200)
+      .classification,
+    'bot-wall'
+  );
+  assert.equal(inspectHtmlContent('<html><body>Denied</body></html>', 403).classification, 'bot-wall');
+});
+
+test('REPORT ACCURACY: noindex from meta robots, meta googlebot and X-Robots-Tag fails with top SEO weight', async () => {
+  const baseInput = {
+    isHttps: true,
+    fetchError: null,
+    robotsTxt: { exists: true, allowsIndexing: true },
+    sitemapXml: { exists: true },
+    speed: null,
+    speedReason: null,
+  };
+
+  const metaFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: parseHtmlWithCheerio(
+      '<!doctype html><html><head><title>T</title><meta name="ROBOTS" content="noindex, nofollow"></head><body><h1>x</h1></body></html>'
+    ),
+  });
+  const metaNoindex = metaFindings.find((f) => f.id === 'seo-noindex');
+  assert.equal(metaNoindex?.status, 'fail');
+  assert.equal(metaNoindex?.weight, 5);
+  assert.match(metaNoindex?.evidence ?? '', /noindex, nofollow/);
+
+  const googlebotFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: parseHtmlWithCheerio(
+      '<html><head><meta name="GoogleBot" content="noindex"></head><body>ok</body></html>'
+    ),
+  });
+  assert.equal(googlebotFindings.find((f) => f.id === 'seo-noindex')?.status, 'fail');
+
+  const headerFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: null,
+    xRobotsTag: 'noindex, nofollow',
+  });
+  const headerNoindex = headerFindings.find((f) => f.id === 'seo-noindex');
+  assert.equal(headerNoindex?.status, 'fail');
+  assert.match(headerNoindex?.evidence ?? '', /X-Robots-Tag/);
+
+  const cleanFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: parseHtmlWithCheerio('<html><head><title>T</title></head><body>ok</body></html>'),
+  });
+  const cleanNoindex = cleanFindings.find((f) => f.id === 'seo-noindex');
+  assert.equal(cleanNoindex?.status, 'pass');
+
+  const unknownFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: null,
+  });
+  assert.equal(unknownFindings.find((f) => f.id === 'seo-noindex')?.status, 'unknown');
+
+  const endToEnd = await resolveHtmlContentAndFindings({
+    requestedUrl: 'https://noindex-site.example',
+    finalUrl: 'https://noindex-site.example/',
+    httpStatus: 200,
+    html: '<!doctype html><html><head><title>T</title><meta name="robots" content="noindex"></head><body><h1>Hidden page</h1></body></html>',
+    fetchError: null,
+    isHttps: true,
+    ttfbMs: 100,
+    ttfbSampleCount: 3,
+    robotsTxt: { exists: true, allowsIndexing: true },
+    sitemapXml: { exists: true },
+    speed: null,
+    speedReason: null,
+    xRobotsTag: null,
+  });
+  const endToEndNoindex = endToEnd.findings.find((f) => f.id === 'seo-noindex');
+  assert.equal(endToEndNoindex?.status, 'fail');
 });
 
 test('BATCH 2: soft-404 on HTTP 200 marks content findings unknown and adds soft-404 note', async () => {
@@ -1168,6 +1305,255 @@ test('BATCH 4: seo-robots, contact weights, speed-images-alt category, and CTA_P
   assert.equal(disallowRobots?.status, 'fail');
   assert.equal(disallowRobots?.weight, 5);
 });
+
+test('REPORT ACCURACY: alt="" is a valid decorative image; only a missing alt attribute counts', () => {
+  const parsed = parseHtmlWithCheerio(
+    '<html><body>' +
+      '<img src="/hero.jpg" alt="Sunset over Bacuit Bay">' +
+      '<img src="/divider.png" alt="">' +
+      '<img src="/decoration.svg" alt="">  ' +
+      '<img src="/wave.svg">' +
+      '</body></html>'
+  );
+  assert.equal(parsed.imagesTotal, 4);
+  assert.equal(parsed.imagesMissingAlt, 1);
+
+  const findings = buildAutomatedFindings({
+    isHttps: true,
+    fetchError: null,
+    ttfbMs: 320,
+    ttfbSampleCount: 3,
+    parsed,
+    robotsTxt: { exists: true, allowsIndexing: true },
+    sitemapXml: { exists: true },
+    speed: null,
+    speedReason: 'Skipped',
+  });
+  const altFinding = findings.find((f) => f.id === 'speed-images-alt');
+  assert.equal(altFinding?.status, 'warn');
+  assert.match(altFinding?.evidence ?? '', /1 of 4/);
+
+  const allDecorative = parseHtmlWithCheerio(
+    '<html><body>' +
+      '<img src="/a.jpg" alt="Boat">' +
+      '<img src="/b.png" alt="">' +
+      '</body></html>'
+  );
+  assert.equal(allDecorative.imagesMissingAlt, 0);
+  assert.equal(
+    buildAutomatedFindings({
+      isHttps: true,
+      fetchError: null,
+      ttfbMs: 320,
+      ttfbSampleCount: 3,
+      parsed: allDecorative,
+      robotsTxt: { exists: true, allowsIndexing: true },
+      sitemapXml: { exists: true },
+      speed: null,
+      speedReason: 'Skipped',
+    }).find((f) => f.id === 'speed-images-alt')?.status,
+    'pass'
+  );
+});
+
+test('REPORT ACCURACY: fb.com and fb.me links count as Facebook links', () => {
+  const parsed = parseHtmlWithCheerio(
+    '<html><body>' +
+      '<a href="https://www.facebook.com/exampleresort">Facebook</a>' +
+      '<a href="https://fb.com/exampleresort">Short link</a>' +
+      '<a href="https://fb.me/exampleresort/promo">Shared post</a>' +
+      '<a href="https://instagram.com/exampleresort">Instagram</a>' +
+      '</body></html>'
+  );
+  assert.equal(parsed.links.facebook.length, 3);
+  assert.ok(parsed.links.facebook.includes('https://fb.com/exampleresort'));
+  assert.ok(parsed.links.facebook.includes('https://fb.me/exampleresort/promo'));
+  assert.equal(parsed.links.instagram.length, 1);
+});
+
+test('REPORT ACCURACY: sitemap declared via a Sitemap: line in robots.txt is checked through the safe fetch', async () => {
+  const audit = await executeFullSiteAudit('https://robots-sitemap.example/', {
+    deps: {
+      validateUrl: async (u) => new URL(u),
+      fetchHtml: async (u) => {
+        if (u.endsWith('/robots.txt')) {
+          return {
+            finalUrl: u,
+            statusCode: 200,
+            ttfbMs: 10,
+            bytes: 90,
+            text: 'User-agent: *\nAllow: /\n# Sitemap: https://robots-sitemap.example/commented-out.xml\nSitemap: https://robots-sitemap.example/maps/index.xml',
+            contentType: 'text/plain',
+          };
+        }
+        if (u.endsWith('/sitemap.xml')) {
+          return {
+            finalUrl: u,
+            statusCode: 404,
+            ttfbMs: 10,
+            bytes: 0,
+            text: 'Not found',
+            contentType: 'text/plain',
+          };
+        }
+        if (u.endsWith('/maps/index.xml')) {
+          return {
+            finalUrl: u,
+            statusCode: 200,
+            ttfbMs: 10,
+            bytes: 60,
+            text: '<urlset><url><loc>https://robots-sitemap.example/tours</loc></url></urlset>',
+            contentType: 'application/xml',
+          };
+        }
+        return {
+          finalUrl: 'https://robots-sitemap.example/',
+          statusCode: 200,
+          ttfbMs: 110,
+          bytes: 320,
+          text: '<!doctype html><html lang="en"><head><title>Robots Sitemap Resort</title></head><body><h1>Welcome</h1><p>Enough body copy for a normal classification in this test fixture page.</p></body></html>',
+          contentType: 'text/html',
+        };
+      },
+      runSpeed: async () => ({ speed: null, reason: 'Skipped in unit test' }),
+    },
+  });
+
+  assert.equal(audit.sitemapXml.exists, true);
+  assert.equal(audit.sitemapXml.url, 'https://robots-sitemap.example/maps/index.xml');
+  assert.match(audit.sitemapXml.reason ?? '', /robots\.txt/);
+  assert.equal(audit.findings.find((f) => f.id === 'seo-sitemap')?.status, 'pass');
+});
+
+test('REPORT ACCURACY: robots.txt groups with several User-agent lines share one rule set', () => {
+  assert.equal(parseRobotsAllowsIndexing('User-agent: *\nDisallow: /'), false);
+  assert.equal(
+    parseRobotsAllowsIndexing('User-agent: Googlebot\nUser-agent: *\nDisallow: /'),
+    false
+  );
+  assert.equal(
+    parseRobotsAllowsIndexing('User-agent: *\nUser-agent: GPTBot\nDisallow: /'),
+    false
+  );
+  // A bot-specific block does not block indexing for everyone
+  assert.equal(
+    parseRobotsAllowsIndexing('User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nAllow: /'),
+    true
+  );
+  // Partial wildcard disallow is not a blanket block
+  assert.equal(parseRobotsAllowsIndexing('User-agent: *\nDisallow: /admin/\nAllow: /'), true);
+  // Blanket wildcard block with a per-bot Allow: / stays blocked for the wildcard group
+  assert.equal(
+    parseRobotsAllowsIndexing('User-agent: *\nDisallow: /\n\nUser-agent: Bingbot\nAllow: /'),
+    false
+  );
+  // Comments and empty rules are ignored
+  assert.equal(
+    parseRobotsAllowsIndexing('# Sitemap note\nUser-agent: *\n# disallow: /\nDisallow:\nAllow: /'),
+    true
+  );
+});
+
+test('REPORT ACCURACY: reviews marked not checked without GBP data in scorecard and outreach', () => {
+  const emptyCard = computeScorecard(
+    makeMinimalAudit([]),
+    createEmptyManualFootprint(),
+    createDefaultAssumptions()
+  );
+  assert.equal(emptyCard.reviewsChecked, false);
+  const outreach = buildOutreachSummary('Resort', 'https://resort.example', emptyCard);
+  assert.match(outreach, /reviews not checked/);
+
+  const manual = createEmptyManualFootprint();
+  manual.gbp.claimed = 'yes';
+  const checkedCard = computeScorecard(makeMinimalAudit([]), manual, createDefaultAssumptions());
+  assert.equal(checkedCard.reviewsChecked, true);
+  const checkedOutreach = buildOutreachSummary('Resort', 'https://resort.example', checkedCard);
+  assert.doesNotMatch(checkedOutreach, /reviews not checked/);
+
+  // Competitor review data alone also counts as entered GBP data
+  const competitorManual = createEmptyManualFootprint();
+  competitorManual.competitors = [
+    {
+      id: 'c1',
+      name: 'Rival Resort',
+      category: '',
+      reviewCount: 42,
+      averageRating: 4.5,
+      photoCount: null,
+      postsLast90Days: null,
+    },
+  ];
+  assert.equal(
+    computeScorecard(makeMinimalAudit([]), competitorManual, createDefaultAssumptions())
+      .reviewsChecked,
+    true
+  );
+});
+
+test('REPORT ACCURACY: sampled page problems are reported on the homepage findings, naming each page', () => {
+  const links = [
+    {
+      url: 'https://resort.example/',
+      status: 200,
+      title: 'Resort',
+      titleLength: 6,
+      metaDescriptionLength: 0,
+      h1Count: 2,
+      noindex: false,
+    },
+    {
+      url: 'https://resort.example/booking?ref=x',
+      status: 200,
+      title: 'Book',
+      titleLength: 4,
+      metaDescriptionLength: 95,
+      h1Count: 1,
+      noindex: true,
+    },
+    {
+      url: 'https://resort.example/gallery',
+      status: 200,
+      title: 'Gallery of Island Tours and Unforgettable Day Trips',
+      titleLength: 52,
+      metaDescriptionLength: 120,
+      h1Count: 1,
+      noindex: false,
+    },
+  ];
+  const summaries = summarizeSampledPageProblems(links);
+
+  assert.match(
+    summaries['seo-title-length'] ?? '',
+    /2 of 3 have titles outside 30–60 chars/
+  );
+  assert.match(summaries['seo-title-length'] ?? '', /\//);
+  assert.match(summaries['seo-meta-description'] ?? '', /\(\/ missing\)/);
+  assert.match(summaries['seo-h1-single'] ?? '', /1 of 3 have an H1 problem/);
+  assert.match(summaries['seo-noindex'] ?? '', /\/booking\?ref=x/);
+
+  const findings: AuditFinding[] = [
+    {
+      id: 'seo-title-length',
+      category: 'seo',
+      label: 'Page title length (30–60 chars)',
+      status: 'warn',
+      evidence: '6 chars ("Resort")',
+      fix: 'Fix the title.',
+      businessImpact: 'Titles drive search clicks.',
+      weight: 4,
+    },
+  ];
+  appendSampledPageEvidence(findings, links);
+  assert.match(findings[0].evidence, /Sampled pages: 2 of 3/);
+
+  // No problems → no appended evidence
+  const clean = summarizeSampledPageProblems([
+    { url: 'https://resort.example/', status: 200, title: 'x'.repeat(40), titleLength: 40, metaDescriptionLength: 100, h1Count: 1, noindex: false },
+  ]);
+  assert.deepEqual(clean, {});
+});
+
 
 test('BATCH 4: validateNumbersGrounded and generateWalkthrough retry + needsReview fallback', async () => {
   const groundedOutput: WalkthroughData = {
@@ -1981,6 +2367,113 @@ test('PASSIVE SECURITY: blocked site marks sec-* checks unknown, and badge helpe
   assert.match(snippet, /<svg /);
 });
 
+test('SECURITY: invalid/expiring TLS certificates produce clear findings and probe maps cert errors', () => {
+  const base = {
+    finalUrl: 'https://cert-site.example/',
+    isHttps: true,
+    html: '<html><title>Cert Site</title></html>',
+    headers: { 'x-content-type-options': 'nosniff' },
+  };
+
+  const invalid = analyzePassiveSecurity({
+    ...base,
+    tlsInfo: {
+      protocol: null,
+      cipher: null,
+      certificateValid: false,
+      validTo: '2026-01-01T00:00:00.000Z',
+      error: 'certificate has expired',
+    },
+  });
+  const invalidFinding = invalid.findings.find((f) => f.id === 'sec-tls-certificate');
+  assert.equal(invalidFinding?.status, 'fail');
+  assert.equal(invalidFinding?.severity, 'high');
+  assert.equal(invalidFinding?.weight, 5);
+  assert.match(invalidFinding?.evidence ?? '', /certificate has expired/);
+  assert.equal(invalid.highSeverityCount >= 1, true);
+  assert.equal(invalid.badgeEligible, false);
+  assert.equal(invalid.tls.certificateValid, false);
+  assert.equal(invalid.tls.error, 'certificate has expired');
+
+  const expiringSoon = analyzePassiveSecurity({
+    ...base,
+    tlsInfo: {
+      protocol: 'TLSv1.3',
+      certificateValid: true,
+      validTo: new Date(Date.now() + 20 * 86_400_000).toUTCString(),
+    },
+  });
+  const soonFinding = expiringSoon.findings.find((f) => f.id === 'sec-tls-certificate');
+  assert.equal(soonFinding?.status, 'warn');
+  assert.equal(soonFinding?.severity, 'medium');
+  assert.match(soonFinding?.evidence ?? '', /expires in \d+ day/);
+
+  const valid = analyzePassiveSecurity({
+    ...base,
+    tlsInfo: {
+      protocol: 'TLSv1.3',
+      certificateValid: true,
+      validTo: new Date(Date.now() + 90 * 86_400_000).toUTCString(),
+    },
+  });
+  assert.equal(valid.findings.find((f) => f.id === 'sec-tls-certificate')?.status, 'pass');
+
+  const noProbe = analyzePassiveSecurity({ ...base });
+  const unknownFinding = noProbe.findings.find((f) => f.id === 'sec-tls-certificate');
+  assert.equal(unknownFinding?.status, 'unknown');
+
+  // HTTP pages get no certificate finding at all
+  const httpSite = analyzePassiveSecurity({
+    finalUrl: 'http://plain.example/',
+    isHttps: false,
+    html: '<html><title>x</title></html>',
+    headers: {},
+  });
+  assert.equal(httpSite.findings.some((f) => f.id === 'sec-tls-certificate'), false);
+
+  // Probe error classification
+  assert.equal(
+    isTlsCertificateError(Object.assign(new Error('Hostname/IP does not match certificate'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })),
+    true
+  );
+  assert.equal(isTlsCertificateError(new Error('self-signed certificate')), true);
+  assert.equal(
+    isTlsCertificateError(Object.assign(new Error('Connection refused'), { code: 'ECONNREFUSED' })),
+    false
+  );
+  assert.equal(isTlsCertificateError(new Error('getaddrinfo ENOTFOUND cert-site.example')), false);
+});
+
+test('SECURITY: stripCredentials removes token, secret and privateKey keys from bundles', () => {
+  const input = {
+    project: { clientName: 'Resort', token: 'tok_live_123' },
+    apiKey: 'key-1',
+    captureToken: 'cap-1',
+    token: 'tok-2',
+    secret: 'shhh',
+    privateKey: '-----BEGIN RSA PRIVATE KEY-----',
+    access_token: 'at',
+    refresh_token: 'rt',
+    settings: { nestedToken: 'kept-structure-stripped: { token: 1 }' },
+    keep: { token: 'stripped-nested', safe: 'value' },
+    list: [{ token: 'stripped-in-list', ok: 1 }],
+  };
+  const stripped = stripCredentials(input) as Record<string, unknown>;
+  assert.equal('apiKey' in stripped, false);
+  assert.equal('captureToken' in stripped, false);
+  assert.equal('token' in stripped, false);
+  assert.equal('secret' in stripped, false);
+  assert.equal('privateKey' in stripped, false);
+  assert.equal('access_token' in stripped, false);
+  assert.equal('refresh_token' in stripped, false);
+  assert.equal('keep' in stripped, true);
+  assert.equal('token' in (stripped.keep as Record<string, unknown>), false);
+  assert.equal((stripped.keep as Record<string, unknown>).safe, 'value');
+  assert.equal('token' in (stripped.list as Array<Record<string, unknown>>)[0], false);
+  // captureToken is still stripped by its own name, not by the generic token rule
+  assert.equal((stripped.project as Record<string, unknown>).clientName, 'Resort');
+});
+
 test('PASSIVE SECURITY SCORECARD: computes SecurityScore weight (10%), <50% insufficient-data exclusion, and <70% provisional rule', () => {
   const cleanHtml = `<!doctype html><html lang="en"><head><title>Secure Villa</title></head><body><h1>Villa</h1><form method="post"><input type="hidden" name="csrf_token" value="1" /><input type="password" name="pw" autocomplete="current-password" /></form></body></html>`;
   const secAudit = analyzePassiveSecurity({
@@ -2555,12 +3048,14 @@ test('APPLY REPO FIXES INTEGRATION: bare git fixture supports --dry-run, --apply
     });
     assert.equal(applyRes.applied, true);
     assert.equal(applyRes.prUrl, 'https://github.com/agency/client-site/pull/42');
+    assert.equal(applyRes.buildVerified, false);
     assert.equal(prCalls.length, 1);
     const prCallArgs = prCalls[0];
     assert.equal(prCallArgs.branch, 'fix/tourforge-2026-11-23');
     assert.match(prCallArgs.body, /Before Overall Score:/);
     assert.match(prCallArgs.body, /Before Passive Security Score:/);
     assert.match(prCallArgs.body, /Re-run audit against preview URL to confirm/);
+    assert.match(prCallArgs.body, /Not build-verified/);
 
     const headsAfterApply = (await runGit(['ls-remote', '--heads', bareDir], tmpRoot)).stdout;
     assert.equal(headsAfterApply.includes('refs/heads/fix/tourforge-2026-11-23'), true);
@@ -2596,6 +3091,7 @@ test('APPLY REPO FIXES INTEGRATION: bare git fixture supports --dry-run, --apply
       bundle: bundle as unknown as Record<string, unknown>,
       branch: 'fix/tourforge-fail-check',
       dryRun: false,
+      trustRepo: true, // opt in so the fixture's failing build script actually runs
       deps: {
         cloneSource: cloneUrl,
         createDraftPr: async () => {

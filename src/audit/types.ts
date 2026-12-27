@@ -125,6 +125,8 @@ export const ParsedHtmlFactsSchema = z.object({
   ogTitle: z.string().nullable(),
   ogDescription: z.string().nullable(),
   ogImage: z.string().nullable(),
+  metaRobots: z.string().nullable().optional().default(null),
+  noindex: z.boolean().optional().default(false),
   imagesTotal: z.number(),
   imagesMissingAlt: z.number(),
   jsonLdTypes: z.array(z.string()),
@@ -204,6 +206,7 @@ export const PassiveSecurityAuditSchema = z.object({
     protocol: z.string().nullable().optional(),
     certificateValid: z.boolean().nullable().optional(),
     validTo: z.string().nullable().optional(),
+    error: z.string().nullable().optional(),
     hstsEnabled: z.boolean(),
     hstsMaxAge: z.number().nullable(),
   }),
@@ -275,6 +278,7 @@ export const AuditResultSchema = z.object({
   sitemapXml: z.object({
     exists: z.boolean().nullable(),
     reason: z.string().optional(),
+    url: z.string().optional(),
   }),
   speed: SpeedMetricsSchema.nullable(),
   speedReason: z.string().nullable(),
@@ -481,6 +485,13 @@ export const IgnoredLeadsEstimateSchema = z.object({
     missingContact: z.number(),
     lowReviewTrust: z.number(),
   }),
+  ratesSource: z
+    .object({
+      slowLoad: z.enum(['default', 'custom']),
+      missingContact: z.enum(['default', 'custom']),
+      lowReviewTrust: z.enum(['default', 'custom']),
+    })
+    .optional(),
   inquiriesLostLow: z.number(),
   inquiriesLostHigh: z.number(),
   revenueLostPhpLow: z.number().nullable(),
@@ -498,6 +509,7 @@ export const ScorecardSchema = z.object({
   rag: z.enum(['green', 'amber', 'red', 'unknown']),
   dataCompletenessPct: z.number(),
   isProvisional: z.boolean().optional().default(false),
+  reviewsChecked: z.boolean().optional().default(true),
   knownChecks: z.number(),
   totalChecks: z.number(),
   categories: z.array(CategoryScoreSchema),

@@ -33,6 +33,12 @@ const CHAT_HREF_CTA_PATTERN =
 const BOT_WALL_PATTERN =
   /just a moment|attention required|checking your browser|access denied|captcha|ddos protection|verify you are human|cf-chl/i;
 
+// Bot-protection interstitials are tiny documents. A real content page that
+// merely mentions "reCAPTCHA" or "captcha" in a footer runs to thousands of
+// characters, so the body-text signal is only trusted on short challenge-like
+// pages. The <title> and HTTP status signals stay unconditional.
+const BOT_WALL_BODY_MAX_CHARS = 4000;
+
 const SOFT_404_PATTERN = /404|not found|page not found|nothing here/i;
 
 const JS_REQUIRED_NOSCRIPT_PATTERN = /enable\s+javascript|javascript\s+(?:is\s+)?required|requires?\s+javascript/i;
@@ -56,13 +62,18 @@ export function inspectHtmlContent(html: string, httpStatus: number | null): Htm
     $('#root, #app, #__next, [data-reactroot]').length > 0 ||
     JS_REQUIRED_NOSCRIPT_PATTERN.test(noscriptText);
 
-  const $clone = cheerio.load(html || '');
-  $clone('script, style, noscript, svg, template').remove();
-  const visibleBodyText = ($clone('body').text() || $clone.root().text())
+  // Parse the document once: strip non-visible elements in place for body text.
+  $('script, style, noscript, svg, template').remove();
+  const visibleBodyText = ($('body').text() || $.root().text())
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (BOT_WALL_PATTERN.test(title) || BOT_WALL_PATTERN.test(visibleBodyText)) {
+  const bodyLooksLikeChallenge =
+    visibleBodyText.length > 0 &&
+    visibleBodyText.length <= BOT_WALL_BODY_MAX_CHARS &&
+    BOT_WALL_PATTERN.test(visibleBodyText);
+
+  if (BOT_WALL_PATTERN.test(title) || bodyLooksLikeChallenge) {
     return {
       classification: 'bot-wall',
       visibleBodyLength: visibleBodyText.length,
@@ -259,11 +270,25 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
   const ogDescription = $('meta[property="og:description"]').attr('content')?.trim() || null;
   const ogImage = $('meta[property="og:image"]').attr('content')?.trim() || null;
 
+  // noindex detection: <meta name="robots" content="...noindex..."> and <meta name="googlebot">
+  let metaRobots: string | null = null;
+  let noindex = false;
+  $('meta').each((_, el) => {
+    const name = ($(el).attr('name') || '').trim().toLowerCase();
+    if (name !== 'robots' && name !== 'googlebot') return;
+    const content = ($(el).attr('content') || '').trim();
+    if (!content) return;
+    if (name === 'robots' && metaRobots === null) metaRobots = content;
+    if (/\bnoindex\b/i.test(content)) noindex = true;
+  });
+
   const imgs = $('img');
   let imagesMissingAlt = 0;
   imgs.each((_, el) => {
     const alt = $(el).attr('alt');
-    if (alt === undefined || alt.trim() === '') {
+    // alt="" is the valid, accessible way to mark a purely decorative image —
+    // only a missing alt attribute counts as a problem.
+    if (alt === undefined) {
       imagesMissingAlt++;
     }
   });
@@ -329,7 +354,7 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
     if (/(?:^|\/\/)(?:www\.)?(?:m\.me|messenger\.com)\b/i.test(href)) {
       pushUnique(links.messenger, href);
     }
-    if (/(?:^|\/\/)(?:www\.|m\.|mbasic\.)?facebook\.com\b/i.test(href)) {
+    if (/(?:^|\/\/)(?:www\.|m\.|mbasic\.)?(?:facebook\.com|fb\.com|fb\.me)\b/i.test(href)) {
       pushUnique(links.facebook, href);
     }
     if (/(?:^|\/\/)(?:www\.)?instagram\.com\b/i.test(href)) {
@@ -403,6 +428,8 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
     ogTitle,
     ogDescription,
     ogImage,
+    metaRobots,
+    noindex,
     imagesTotal: imgs.length,
     imagesMissingAlt,
     jsonLdTypes: Array.from(jsonLdTypesSet),
@@ -425,6 +452,7 @@ export interface BuildAutomatedFindingsInput {
   sitemapXml: { exists: boolean | null; reason?: string };
   speed: SpeedMetrics | null;
   speedReason: string | null;
+  xRobotsTag?: string | null;
 }
 
 export function buildAutomatedFindings(input: BuildAutomatedFindingsInput): AuditFinding[] {
@@ -439,6 +467,7 @@ export function buildAutomatedFindings(input: BuildAutomatedFindingsInput): Audi
     sitemapXml,
     speed,
     speedReason,
+    xRobotsTag,
   } = input;
   const findings: AuditFinding[] = [];
   const unreachableMsg = contentError || fetchError || 'Page HTML could not be retrieved';
@@ -601,6 +630,34 @@ export function buildAutomatedFindings(input: BuildAutomatedFindingsInput): Audi
   });
 
   // --- ON-PAGE SEO & STRUCTURED DATA ---
+  const headerNoindex = typeof xRobotsTag === 'string' && /\bnoindex\b/i.test(xRobotsTag);
+  const metaNoindex = parsed?.noindex === true;
+  const canAssessNoindex = Boolean(parsed) || typeof xRobotsTag === 'string';
+  const noindexSources: string[] = [];
+  if (metaNoindex) {
+    noindexSources.push(
+      parsed?.metaRobots ? `meta robots tag (${parsed.metaRobots})` : 'meta robots/googlebot tag'
+    );
+  }
+  if (headerNoindex) {
+    noindexSources.push(`X-Robots-Tag header (${xRobotsTag})`);
+  }
+  findings.push({
+    id: 'seo-noindex',
+    category: 'seo',
+    label: 'Page not blocked by noindex',
+    status: !canAssessNoindex ? 'unknown' : noindexSources.length > 0 ? 'fail' : 'pass',
+    evidence: !canAssessNoindex
+      ? unreachableMsg
+      : noindexSources.length > 0
+      ? `Search indexing blocked by ${noindexSources.join(' and ')}`
+      : 'No noindex directive in meta robots, meta googlebot, or X-Robots-Tag header',
+    fix: 'Remove the noindex directive from the meta robots / X-Robots-Tag so search engines can index this page.',
+    businessImpact:
+      'A noindex directive removes the page from Google and AI search results entirely — nothing else on the scorecard matters while it is present.',
+    weight: 5,
+  });
+
   findings.push({
     id: 'seo-title-length',
     category: 'seo',
