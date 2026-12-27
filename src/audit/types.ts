@@ -125,6 +125,8 @@ export const ParsedHtmlFactsSchema = z.object({
   ogTitle: z.string().nullable(),
   ogDescription: z.string().nullable(),
   ogImage: z.string().nullable(),
+  metaRobots: z.string().nullable().optional().default(null),
+  noindex: z.boolean().optional().default(false),
   imagesTotal: z.number(),
   imagesMissingAlt: z.number(),
   jsonLdTypes: z.array(z.string()),

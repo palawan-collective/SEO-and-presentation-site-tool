@@ -811,6 +811,7 @@ export interface ResolveHtmlAndFindingsInput extends ResolveHtmlContentOptions {
   sitemapXml: AuditResult['sitemapXml'];
   speed: SpeedMetrics | null;
   speedReason: string | null;
+  xRobotsTag?: string | null;
 }
 
 export async function resolveHtmlContentAndFindings(
@@ -833,6 +834,7 @@ export async function resolveHtmlContentAndFindings(
       : input.sitemapXml,
     speed: isBlocked ? null : input.speed,
     speedReason: isBlocked ? 'This site blocks automated checks' : input.speedReason,
+    xRobotsTag: input.xRobotsTag ?? null,
   });
 
   return {
@@ -1076,6 +1078,7 @@ export async function executeFullSiteAudit(
       sitemapXml,
       speed: state.speed,
       speedReason,
+      xRobotsTag: state.headers['x-robots-tag'] ?? null,
     });
 
     const security = analyzePassiveSecurity({

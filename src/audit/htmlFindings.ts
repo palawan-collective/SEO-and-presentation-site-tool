@@ -270,6 +270,18 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
   const ogDescription = $('meta[property="og:description"]').attr('content')?.trim() || null;
   const ogImage = $('meta[property="og:image"]').attr('content')?.trim() || null;
 
+  // noindex detection: <meta name="robots" content="...noindex..."> and <meta name="googlebot">
+  let metaRobots: string | null = null;
+  let noindex = false;
+  $('meta').each((_, el) => {
+    const name = ($(el).attr('name') || '').trim().toLowerCase();
+    if (name !== 'robots' && name !== 'googlebot') return;
+    const content = ($(el).attr('content') || '').trim();
+    if (!content) return;
+    if (name === 'robots' && metaRobots === null) metaRobots = content;
+    if (/\bnoindex\b/i.test(content)) noindex = true;
+  });
+
   const imgs = $('img');
   let imagesMissingAlt = 0;
   imgs.each((_, el) => {
@@ -414,6 +426,8 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
     ogTitle,
     ogDescription,
     ogImage,
+    metaRobots,
+    noindex,
     imagesTotal: imgs.length,
     imagesMissingAlt,
     jsonLdTypes: Array.from(jsonLdTypesSet),
@@ -436,6 +450,7 @@ export interface BuildAutomatedFindingsInput {
   sitemapXml: { exists: boolean | null; reason?: string };
   speed: SpeedMetrics | null;
   speedReason: string | null;
+  xRobotsTag?: string | null;
 }
 
 export function buildAutomatedFindings(input: BuildAutomatedFindingsInput): AuditFinding[] {
@@ -450,6 +465,7 @@ export function buildAutomatedFindings(input: BuildAutomatedFindingsInput): Audi
     sitemapXml,
     speed,
     speedReason,
+    xRobotsTag,
   } = input;
   const findings: AuditFinding[] = [];
   const unreachableMsg = contentError || fetchError || 'Page HTML could not be retrieved';
@@ -612,6 +628,34 @@ export function buildAutomatedFindings(input: BuildAutomatedFindingsInput): Audi
   });
 
   // --- ON-PAGE SEO & STRUCTURED DATA ---
+  const headerNoindex = typeof xRobotsTag === 'string' && /\bnoindex\b/i.test(xRobotsTag);
+  const metaNoindex = parsed?.noindex === true;
+  const canAssessNoindex = Boolean(parsed) || typeof xRobotsTag === 'string';
+  const noindexSources: string[] = [];
+  if (metaNoindex) {
+    noindexSources.push(
+      parsed?.metaRobots ? `meta robots tag (${parsed.metaRobots})` : 'meta robots/googlebot tag'
+    );
+  }
+  if (headerNoindex) {
+    noindexSources.push(`X-Robots-Tag header (${xRobotsTag})`);
+  }
+  findings.push({
+    id: 'seo-noindex',
+    category: 'seo',
+    label: 'Page not blocked by noindex',
+    status: !canAssessNoindex ? 'unknown' : noindexSources.length > 0 ? 'fail' : 'pass',
+    evidence: !canAssessNoindex
+      ? unreachableMsg
+      : noindexSources.length > 0
+      ? `Search indexing blocked by ${noindexSources.join(' and ')}`
+      : 'No noindex directive in meta robots, meta googlebot, or X-Robots-Tag header',
+    fix: 'Remove the noindex directive from the meta robots / X-Robots-Tag so search engines can index this page.',
+    businessImpact:
+      'A noindex directive removes the page from Google and AI search results entirely — nothing else on the scorecard matters while it is present.',
+    weight: 5,
+  });
+
   findings.push({
     id: 'seo-title-length',
     category: 'seo',

@@ -152,6 +152,8 @@ function makeMinimalAudit(findings: AuditResult['findings']): AuditResult {
       ogTitle: 'Example Island Resort',
       ogDescription: 'Beachfront villas',
       ogImage: 'https://example-resort.ph/hero.jpg',
+      metaRobots: null,
+      noindex: false,
       imagesTotal: 8,
       imagesMissingAlt: 0,
       jsonLdTypes: ['Hotel'],
@@ -840,6 +842,76 @@ test('REPORT ACCURACY: body-text bot-wall signal only fires on short challenge-l
     'bot-wall'
   );
   assert.equal(inspectHtmlContent('<html><body>Denied</body></html>', 403).classification, 'bot-wall');
+});
+
+test('REPORT ACCURACY: noindex from meta robots, meta googlebot and X-Robots-Tag fails with top SEO weight', async () => {
+  const baseInput = {
+    isHttps: true,
+    fetchError: null,
+    robotsTxt: { exists: true, allowsIndexing: true },
+    sitemapXml: { exists: true },
+    speed: null,
+    speedReason: null,
+  };
+
+  const metaFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: parseHtmlWithCheerio(
+      '<!doctype html><html><head><title>T</title><meta name="ROBOTS" content="noindex, nofollow"></head><body><h1>x</h1></body></html>'
+    ),
+  });
+  const metaNoindex = metaFindings.find((f) => f.id === 'seo-noindex');
+  assert.equal(metaNoindex?.status, 'fail');
+  assert.equal(metaNoindex?.weight, 5);
+  assert.match(metaNoindex?.evidence ?? '', /noindex, nofollow/);
+
+  const googlebotFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: parseHtmlWithCheerio(
+      '<html><head><meta name="GoogleBot" content="noindex"></head><body>ok</body></html>'
+    ),
+  });
+  assert.equal(googlebotFindings.find((f) => f.id === 'seo-noindex')?.status, 'fail');
+
+  const headerFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: null,
+    xRobotsTag: 'noindex, nofollow',
+  });
+  const headerNoindex = headerFindings.find((f) => f.id === 'seo-noindex');
+  assert.equal(headerNoindex?.status, 'fail');
+  assert.match(headerNoindex?.evidence ?? '', /X-Robots-Tag/);
+
+  const cleanFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: parseHtmlWithCheerio('<html><head><title>T</title></head><body>ok</body></html>'),
+  });
+  const cleanNoindex = cleanFindings.find((f) => f.id === 'seo-noindex');
+  assert.equal(cleanNoindex?.status, 'pass');
+
+  const unknownFindings = buildAutomatedFindings({
+    ...baseInput,
+    parsed: null,
+  });
+  assert.equal(unknownFindings.find((f) => f.id === 'seo-noindex')?.status, 'unknown');
+
+  const endToEnd = await resolveHtmlContentAndFindings({
+    requestedUrl: 'https://noindex-site.example',
+    finalUrl: 'https://noindex-site.example/',
+    httpStatus: 200,
+    html: '<!doctype html><html><head><title>T</title><meta name="robots" content="noindex"></head><body><h1>Hidden page</h1></body></html>',
+    fetchError: null,
+    isHttps: true,
+    ttfbMs: 100,
+    ttfbSampleCount: 3,
+    robotsTxt: { exists: true, allowsIndexing: true },
+    sitemapXml: { exists: true },
+    speed: null,
+    speedReason: null,
+    xRobotsTag: null,
+  });
+  const endToEndNoindex = endToEnd.findings.find((f) => f.id === 'seo-noindex');
+  assert.equal(endToEndNoindex?.status, 'fail');
 });
 
 test('BATCH 2: soft-404 on HTTP 200 marks content findings unknown and adds soft-404 note', async () => {
