@@ -816,6 +816,32 @@ test('BATCH 2: Cloudflare challenge page (HTTP 200 and HTTP 403) sets contentSou
   assert.equal(res403.findings.find((f) => f.id === 'seo-robots')?.status, 'unknown');
 });
 
+test('REPORT ACCURACY: body-text bot-wall signal only fires on short challenge-like pages', () => {
+  const normalWithCaptcha = `<!doctype html>
+  <html lang="en">
+    <head><title>Island Hopping Tours | Palawan Adventures</title></head>
+    <body>
+      <h1>Island Hopping Tours</h1>
+      <p>Our booking form is protected by reCAPTCHA and your details stay private.</p>
+      ${'<p>Guests love our Palawan lagoon cruises, grilled seafood lunches, and sunset paddles between the limestone cliffs of Bacuit Bay every single day.</p>'.repeat(40)}
+    </body>
+  </html>`;
+  const normalInspection = inspectHtmlContent(normalWithCaptcha, 200);
+  assert.equal(normalInspection.classification, 'normal');
+
+  const shortChallengeNoTitle = `<!doctype html>
+  <html><body><div class="challenge">Please complete the captcha to continue. Verify you are human to access this site.</div></body></html>`;
+  assert.equal(inspectHtmlContent(shortChallengeNoTitle, 200).classification, 'bot-wall');
+
+  // Title and HTTP status signals stay unconditional
+  assert.equal(
+    inspectHtmlContent('<html><head><title>Just a moment...</title></head></html>', 200)
+      .classification,
+    'bot-wall'
+  );
+  assert.equal(inspectHtmlContent('<html><body>Denied</body></html>', 403).classification, 'bot-wall');
+});
+
 test('BATCH 2: soft-404 on HTTP 200 marks content findings unknown and adds soft-404 note', async () => {
   const soft404Html = `<!doctype html>
   <html>

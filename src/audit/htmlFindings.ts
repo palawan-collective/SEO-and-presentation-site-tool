@@ -33,6 +33,12 @@ const CHAT_HREF_CTA_PATTERN =
 const BOT_WALL_PATTERN =
   /just a moment|attention required|checking your browser|access denied|captcha|ddos protection|verify you are human|cf-chl/i;
 
+// Bot-protection interstitials are tiny documents. A real content page that
+// merely mentions "reCAPTCHA" or "captcha" in a footer runs to thousands of
+// characters, so the body-text signal is only trusted on short challenge-like
+// pages. The <title> and HTTP status signals stay unconditional.
+const BOT_WALL_BODY_MAX_CHARS = 4000;
+
 const SOFT_404_PATTERN = /404|not found|page not found|nothing here/i;
 
 const JS_REQUIRED_NOSCRIPT_PATTERN = /enable\s+javascript|javascript\s+(?:is\s+)?required|requires?\s+javascript/i;
@@ -56,13 +62,18 @@ export function inspectHtmlContent(html: string, httpStatus: number | null): Htm
     $('#root, #app, #__next, [data-reactroot]').length > 0 ||
     JS_REQUIRED_NOSCRIPT_PATTERN.test(noscriptText);
 
-  const $clone = cheerio.load(html || '');
-  $clone('script, style, noscript, svg, template').remove();
-  const visibleBodyText = ($clone('body').text() || $clone.root().text())
+  // Parse the document once: strip non-visible elements in place for body text.
+  $('script, style, noscript, svg, template').remove();
+  const visibleBodyText = ($('body').text() || $.root().text())
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (BOT_WALL_PATTERN.test(title) || BOT_WALL_PATTERN.test(visibleBodyText)) {
+  const bodyLooksLikeChallenge =
+    visibleBodyText.length > 0 &&
+    visibleBodyText.length <= BOT_WALL_BODY_MAX_CHARS &&
+    BOT_WALL_PATTERN.test(visibleBodyText);
+
+  if (BOT_WALL_PATTERN.test(title) || bodyLooksLikeChallenge) {
     return {
       classification: 'bot-wall',
       visibleBodyLength: visibleBodyText.length,
