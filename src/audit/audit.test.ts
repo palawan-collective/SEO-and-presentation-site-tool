@@ -1643,6 +1643,75 @@ test('REPORT ACCURACY: sampled page problems are reported on the homepage findin
   assert.deepEqual(clean, {});
 });
 
+test('REPORT ACCURACY: failing sampled pages change finding status and score, not just evidence', () => {
+  const seoFinding = (id: string, label: string, weight: number): AuditFinding => ({
+    id,
+    category: 'seo',
+    label,
+    status: 'pass',
+    evidence: 'Homepage itself is fine.',
+    fix: 'Keep it up.',
+    businessImpact: 'Healthy on-page SEO.',
+    weight,
+  });
+  const findings: AuditFinding[] = [
+    seoFinding('seo-noindex', 'Page not blocked by noindex', 5),
+    seoFinding('seo-title-length', 'Page title length (30–60 chars)', 4),
+    seoFinding('seo-meta-description', 'Meta description length (70–160 chars)', 3),
+    seoFinding('seo-h1-single', 'Single main headline (H1)', 3),
+  ];
+  const manual = createEmptyManualFootprint();
+  const assumptions = createDefaultAssumptions();
+  const scoreBefore = computeScorecard(makeMinimalAudit(findings), manual, assumptions);
+
+  const links = [
+    {
+      url: 'https://resort.example/',
+      status: 200,
+      title: 'Resort | Book Island Tours Direct',
+      titleLength: 33,
+      metaDescriptionLength: 120,
+      h1Count: 1,
+      noindex: false,
+    },
+    {
+      url: 'https://resort.example/booking',
+      status: 200,
+      title: 'Book',
+      titleLength: 4,
+      metaDescriptionLength: 0,
+      h1Count: 0,
+      noindex: true,
+    },
+  ];
+
+  appendSampledPageEvidence(findings, links);
+
+  const statusOf = (id: string) => findings.find((f) => f.id === id)?.status;
+  assert.equal(statusOf('seo-noindex'), 'fail'); // noindex on a sampled page is a fail
+  assert.equal(statusOf('seo-title-length'), 'warn');
+  assert.equal(statusOf('seo-meta-description'), 'warn');
+  assert.equal(statusOf('seo-h1-single'), 'warn');
+
+  const scoreAfter = computeScorecard(makeMinimalAudit(findings), manual, assumptions);
+  const seoBefore = scoreBefore.categories.find((c) => c.id === 'seo')?.score ?? 0;
+  const seoAfter = scoreAfter.categories.find((c) => c.id === 'seo')?.score ?? 0;
+  assert.ok(seoAfter < seoBefore, `seo score must drop (${seoBefore} → ${seoAfter})`);
+
+  // Escalation never downgrades an existing verdict
+  const escalatedFindings: AuditFinding[] = [
+    { ...seoFinding('seo-noindex', 'Page not blocked by noindex', 5), status: 'warn' },
+    { ...seoFinding('seo-title-length', 'Page title length (30–60 chars)', 4), status: 'fail' },
+    { ...seoFinding('seo-meta-description', 'Meta description length (70–160 chars)', 3), status: 'warn' },
+    { ...seoFinding('seo-h1-single', 'Single main headline (H1)', 3), status: 'pass' },
+  ];
+  appendSampledPageEvidence(escalatedFindings, links);
+  assert.equal(escalatedFindings.find((f) => f.id === 'seo-noindex')?.status, 'fail');
+  assert.equal(escalatedFindings.find((f) => f.id === 'seo-title-length')?.status, 'fail');
+  assert.equal(escalatedFindings.find((f) => f.id === 'seo-meta-description')?.status, 'warn');
+  assert.equal(escalatedFindings.find((f) => f.id === 'seo-h1-single')?.status, 'warn');
+});
+
 
 test('BATCH 4: validateNumbersGrounded and generateWalkthrough retry + needsReview fallback', async () => {
   const groundedOutput: WalkthroughData = {

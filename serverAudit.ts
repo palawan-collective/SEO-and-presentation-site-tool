@@ -40,6 +40,7 @@ import {
   AuditResult,
   AuditResultSchema,
   ContentSource,
+  FindingStatus,
   ParsedHtmlFacts,
   SpeedMetrics,
   SpeedOpportunity,
@@ -613,6 +614,20 @@ export function summarizeSampledPageProblems(
   return out;
 }
 
+const SAMPLED_PROBLEM_ESCALATION: Record<string, FindingStatus> = {
+  'seo-noindex': 'fail',
+  'seo-title-length': 'warn',
+  'seo-meta-description': 'warn',
+  'seo-h1-single': 'warn',
+};
+
+const STATUS_SEVERITY_ORDER: Record<FindingStatus, number> = {
+  pass: 0,
+  unknown: 1,
+  warn: 2,
+  fail: 3,
+};
+
 export function appendSampledPageEvidence(
   findings: AuditFinding[],
   links: NonNullable<AuditResult['verification']>['links']
@@ -622,6 +637,17 @@ export function appendSampledPageEvidence(
     const extra = summaries[finding.id];
     if (extra && !finding.evidence.includes(extra)) {
       finding.evidence = `${finding.evidence} ${extra}`;
+    }
+    // A problem found on a sampled interior page must not stay evidence-only:
+    // it escalates the homepage finding's status (and therefore the score).
+    // noindex on any sampled page is a fail; title/description/H1 problems on
+    // sampled pages warn. Never downgrade an existing, stronger verdict.
+    const target = extra ? SAMPLED_PROBLEM_ESCALATION[finding.id] : undefined;
+    if (
+      target &&
+      STATUS_SEVERITY_ORDER[target] > STATUS_SEVERITY_ORDER[finding.status]
+    ) {
+      finding.status = target;
     }
   }
 }
