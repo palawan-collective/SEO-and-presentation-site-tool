@@ -943,6 +943,22 @@ export async function resolveHtmlContentAndFindings(
   };
 }
 
+// TLS handshake failures caused by an untrusted/expired/mismatched certificate
+// (as opposed to network failures) still prove the server presented a bad
+// certificate, so the probe reports certificateValid: false with the reason
+// instead of dropping all TLS information.
+export function isTlsCertificateError(err: unknown): boolean {
+  const code =
+    err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    /^(?:CERT|ERR_SSL|ERR_TLS)/.test(code) ||
+    /certificate|self[- ]signed/i.test(message)
+  );
+}
+
 async function probePassiveTlsInfo(
   targetUrl: string,
   signal?: AbortSignal
@@ -1006,8 +1022,18 @@ async function probePassiveTlsInfo(
       socket.destroy();
       done(null);
     });
-    socket.on('error', () => {
+    socket.on('error', (err: Error) => {
       socket.destroy();
+      if (isTlsCertificateError(err)) {
+        done({
+          protocol: null,
+          cipher: null,
+          certificateValid: false,
+          validTo: null,
+          error: err.message,
+        });
+        return;
+      }
       done(null);
     });
     socket.on('close', () => {

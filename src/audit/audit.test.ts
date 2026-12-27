@@ -37,6 +37,7 @@ import {
   appendSampledPageEvidence,
   enqueueAudit,
   executeFullSiteAudit,
+  isTlsCertificateError,
   parseRobotsAllowsIndexing,
   resolveHtmlContentAndFindings,
   summarizeSampledPageProblems,
@@ -2352,6 +2353,83 @@ test('PASSIVE SECURITY: blocked site marks sec-* checks unknown, and badge helpe
   const snippet = buildSecurityBadgeSnippet('Coral Resort', 'https://coral.example/?a=1&b=2', 95);
   assert.match(snippet, /^<a href="https:\/\/coral\.example\/\?a=1&amp;b=2"/);
   assert.match(snippet, /<svg /);
+});
+
+test('SECURITY: invalid/expiring TLS certificates produce clear findings and probe maps cert errors', () => {
+  const base = {
+    finalUrl: 'https://cert-site.example/',
+    isHttps: true,
+    html: '<html><title>Cert Site</title></html>',
+    headers: { 'x-content-type-options': 'nosniff' },
+  };
+
+  const invalid = analyzePassiveSecurity({
+    ...base,
+    tlsInfo: {
+      protocol: null,
+      cipher: null,
+      certificateValid: false,
+      validTo: '2026-01-01T00:00:00.000Z',
+      error: 'certificate has expired',
+    },
+  });
+  const invalidFinding = invalid.findings.find((f) => f.id === 'sec-tls-certificate');
+  assert.equal(invalidFinding?.status, 'fail');
+  assert.equal(invalidFinding?.severity, 'high');
+  assert.equal(invalidFinding?.weight, 5);
+  assert.match(invalidFinding?.evidence ?? '', /certificate has expired/);
+  assert.equal(invalid.highSeverityCount >= 1, true);
+  assert.equal(invalid.badgeEligible, false);
+  assert.equal(invalid.tls.certificateValid, false);
+  assert.equal(invalid.tls.error, 'certificate has expired');
+
+  const expiringSoon = analyzePassiveSecurity({
+    ...base,
+    tlsInfo: {
+      protocol: 'TLSv1.3',
+      certificateValid: true,
+      validTo: new Date(Date.now() + 20 * 86_400_000).toUTCString(),
+    },
+  });
+  const soonFinding = expiringSoon.findings.find((f) => f.id === 'sec-tls-certificate');
+  assert.equal(soonFinding?.status, 'warn');
+  assert.equal(soonFinding?.severity, 'medium');
+  assert.match(soonFinding?.evidence ?? '', /expires in \d+ day/);
+
+  const valid = analyzePassiveSecurity({
+    ...base,
+    tlsInfo: {
+      protocol: 'TLSv1.3',
+      certificateValid: true,
+      validTo: new Date(Date.now() + 90 * 86_400_000).toUTCString(),
+    },
+  });
+  assert.equal(valid.findings.find((f) => f.id === 'sec-tls-certificate')?.status, 'pass');
+
+  const noProbe = analyzePassiveSecurity({ ...base });
+  const unknownFinding = noProbe.findings.find((f) => f.id === 'sec-tls-certificate');
+  assert.equal(unknownFinding?.status, 'unknown');
+
+  // HTTP pages get no certificate finding at all
+  const httpSite = analyzePassiveSecurity({
+    finalUrl: 'http://plain.example/',
+    isHttps: false,
+    html: '<html><title>x</title></html>',
+    headers: {},
+  });
+  assert.equal(httpSite.findings.some((f) => f.id === 'sec-tls-certificate'), false);
+
+  // Probe error classification
+  assert.equal(
+    isTlsCertificateError(Object.assign(new Error('Hostname/IP does not match certificate'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })),
+    true
+  );
+  assert.equal(isTlsCertificateError(new Error('self-signed certificate')), true);
+  assert.equal(
+    isTlsCertificateError(Object.assign(new Error('Connection refused'), { code: 'ECONNREFUSED' })),
+    false
+  );
+  assert.equal(isTlsCertificateError(new Error('getaddrinfo ENOTFOUND cert-site.example')), false);
 });
 
 test('PASSIVE SECURITY SCORECARD: computes SecurityScore weight (10%), <50% insufficient-data exclusion, and <70% provisional rule', () => {

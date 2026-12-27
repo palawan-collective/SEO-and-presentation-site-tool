@@ -206,6 +206,7 @@ export const PassiveSecurityAuditSchema = z.object({
     protocol: z.string().nullable().optional(),
     certificateValid: z.boolean().nullable().optional(),
     validTo: z.string().nullable().optional(),
+    error: z.string().nullable().optional(),
     hstsEnabled: z.boolean(),
     hstsMaxAge: z.number().nullable(),
   }),
