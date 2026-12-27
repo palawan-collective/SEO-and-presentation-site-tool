@@ -883,6 +883,95 @@ test('REPORT ACCURACY: body-text bot-wall signal only fires on short challenge-l
   assert.equal(inspectHtmlContent('<html><body>Denied</body></html>', 403).classification, 'bot-wall');
 });
 
+test('REPORT ACCURACY: HTTP 200 bot-wall requires specific challenge wording or markers, not bare words', () => {
+  // ~1,200-character normal page mentioning both phrases that used to
+  // false-positive ("protected by reCAPTCHA", "just a moment from the beach").
+  const normalLongHtml = `<!doctype html>
+<html lang="en">
+  <head><title>Palawan Adventures | Island Hopping Tours</title></head>
+  <body>
+    <h1>Island Hopping Tours</h1>
+    <p>Our booking form is protected by reCAPTCHA, and it takes just a moment from the beach to the first lagoon.</p>
+    ${'<p>Guests love the Palawan lagoon cruises, grilled seafood lunches and sunset paddles between the limestone cliffs of Bacuit Bay, with licensed boats and certified guides.</p>'.repeat(6)}
+  </body>
+</html>`;
+  const inspection = inspectHtmlContent(normalLongHtml, 200);
+  const bodyLength = inspection.visibleBodyLength;
+  assert.ok(bodyLength > 1000 && bodyLength < 1500, `fixture body is ${bodyLength} chars`);
+  assert.equal(inspection.classification, 'normal');
+
+  // Short normal pages: bare challenge words alone are never sufficient.
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Sunset Cruises</title></head><body><p>Just a moment from the beach — sunset cruises now boarding nightly.</p></body></html>',
+      200
+    ).classification,
+    'normal'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><body><p>Our booking form is protected by reCAPTCHA. Daily tours leave from the beach at 9 am.</p></body></html>',
+      200
+    ).classification,
+    'normal'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><body><p>Learn how we reduced access denied errors on the booking page last month.</p></body></html>',
+      200
+    ).classification,
+    'normal'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Just a Moment of Your Time | Beach Diaries</title></head><body><p>A short diary entry about patience at the pier.</p></body></html>',
+      200
+    ).classification,
+    'normal'
+  );
+
+  // Real challenge pages (HTTP 200) are still caught.
+  const cfManaged = `<!doctype html>
+<html><head><title>Just a moment...</title></head>
+<body><div class="cf-chl-widget cf-chl-widget-k8sdf"></div>
+<script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script>
+<div id="cf-please-wait">Please stand by, while we are checking your browser!</div>
+<p>Verify you are human by completing the action below. Performance &amp; security by Cloudflare</p></body></html>`;
+  assert.equal(inspectHtmlContent(cfManaged, 200).classification, 'bot-wall');
+
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Checking your browser before accessing lagoon.example</title></head><body><p>Please stand by, while we are checking your browser! Please enable Cookies and reload the page.</p></body></html>',
+      200
+    ).classification,
+    'bot-wall'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Attention Required! | Cloudflare</title></head><body><p>Sorry, you have been blocked. Cloudflare Ray ID: 8f2c9d0e1a2b3c4d</p></body></html>',
+      200
+    ).classification,
+    'bot-wall'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Site access</title></head><body>Request unsuccessful. Incapsula incident ID: 123400000012345678-987654321</body></html>',
+      200
+    ).classification,
+    'bot-wall'
+  );
+  // Specific challenge wording without any vendor markers, tiny body.
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Site access</title></head><body><p>To continue, complete the security check below. Press &amp; hold to confirm you are not a robot.</p></body></html>',
+      200
+    ).classification,
+    'bot-wall'
+  );
+  // Status codes stay unconditional.
+  assert.equal(inspectHtmlContent('<html><body>Anything at all</body></html>', 429).classification, 'bot-wall');
+});
+
 test('REPORT ACCURACY: noindex from meta robots, meta googlebot and X-Robots-Tag fails with top SEO weight', async () => {
   const baseInput = {
     isHttps: true,
@@ -1552,6 +1641,75 @@ test('REPORT ACCURACY: sampled page problems are reported on the homepage findin
     { url: 'https://resort.example/', status: 200, title: 'x'.repeat(40), titleLength: 40, metaDescriptionLength: 100, h1Count: 1, noindex: false },
   ]);
   assert.deepEqual(clean, {});
+});
+
+test('REPORT ACCURACY: failing sampled pages change finding status and score, not just evidence', () => {
+  const seoFinding = (id: string, label: string, weight: number): AuditFinding => ({
+    id,
+    category: 'seo',
+    label,
+    status: 'pass',
+    evidence: 'Homepage itself is fine.',
+    fix: 'Keep it up.',
+    businessImpact: 'Healthy on-page SEO.',
+    weight,
+  });
+  const findings: AuditFinding[] = [
+    seoFinding('seo-noindex', 'Page not blocked by noindex', 5),
+    seoFinding('seo-title-length', 'Page title length (30–60 chars)', 4),
+    seoFinding('seo-meta-description', 'Meta description length (70–160 chars)', 3),
+    seoFinding('seo-h1-single', 'Single main headline (H1)', 3),
+  ];
+  const manual = createEmptyManualFootprint();
+  const assumptions = createDefaultAssumptions();
+  const scoreBefore = computeScorecard(makeMinimalAudit(findings), manual, assumptions);
+
+  const links = [
+    {
+      url: 'https://resort.example/',
+      status: 200,
+      title: 'Resort | Book Island Tours Direct',
+      titleLength: 33,
+      metaDescriptionLength: 120,
+      h1Count: 1,
+      noindex: false,
+    },
+    {
+      url: 'https://resort.example/booking',
+      status: 200,
+      title: 'Book',
+      titleLength: 4,
+      metaDescriptionLength: 0,
+      h1Count: 0,
+      noindex: true,
+    },
+  ];
+
+  appendSampledPageEvidence(findings, links);
+
+  const statusOf = (id: string) => findings.find((f) => f.id === id)?.status;
+  assert.equal(statusOf('seo-noindex'), 'fail'); // noindex on a sampled page is a fail
+  assert.equal(statusOf('seo-title-length'), 'warn');
+  assert.equal(statusOf('seo-meta-description'), 'warn');
+  assert.equal(statusOf('seo-h1-single'), 'warn');
+
+  const scoreAfter = computeScorecard(makeMinimalAudit(findings), manual, assumptions);
+  const seoBefore = scoreBefore.categories.find((c) => c.id === 'seo')?.score ?? 0;
+  const seoAfter = scoreAfter.categories.find((c) => c.id === 'seo')?.score ?? 0;
+  assert.ok(seoAfter < seoBefore, `seo score must drop (${seoBefore} → ${seoAfter})`);
+
+  // Escalation never downgrades an existing verdict
+  const escalatedFindings: AuditFinding[] = [
+    { ...seoFinding('seo-noindex', 'Page not blocked by noindex', 5), status: 'warn' },
+    { ...seoFinding('seo-title-length', 'Page title length (30–60 chars)', 4), status: 'fail' },
+    { ...seoFinding('seo-meta-description', 'Meta description length (70–160 chars)', 3), status: 'warn' },
+    { ...seoFinding('seo-h1-single', 'Single main headline (H1)', 3), status: 'pass' },
+  ];
+  appendSampledPageEvidence(escalatedFindings, links);
+  assert.equal(escalatedFindings.find((f) => f.id === 'seo-noindex')?.status, 'fail');
+  assert.equal(escalatedFindings.find((f) => f.id === 'seo-title-length')?.status, 'fail');
+  assert.equal(escalatedFindings.find((f) => f.id === 'seo-meta-description')?.status, 'warn');
+  assert.equal(escalatedFindings.find((f) => f.id === 'seo-h1-single')?.status, 'warn');
 });
 
 
@@ -2444,6 +2602,39 @@ test('SECURITY: invalid/expiring TLS certificates produce clear findings and pro
   assert.equal(isTlsCertificateError(new Error('getaddrinfo ENOTFOUND cert-site.example')), false);
 });
 
+test('SECURITY: TLS probe runs when the HTTPS page fetch fails; bad certificate becomes a fail finding', async () => {
+  let fetchAttempts = 0;
+  let probeCalls = 0;
+  const audit = await executeFullSiteAudit('https://expired-cert.example/', {
+    deps: {
+      validateUrl: async (u) => new URL(u),
+      fetchHtml: async () => {
+        fetchAttempts++;
+        throw new Error('unable to verify the first certificate');
+      },
+      probeTls: async () => {
+        probeCalls++;
+        return {
+          protocol: null,
+          cipher: null,
+          certificateValid: false,
+          validTo: '2026-01-01T00:00:00.000Z',
+          error: 'certificate has expired',
+        };
+      },
+    },
+  });
+
+  assert.equal(fetchAttempts, 1); // the failing fetch is never retried with a relaxed certificate check
+  assert.equal(probeCalls, 1); // the TLS probe runs even though the page fetch failed
+  assert.match(audit.fetchError ?? '', /certificate/);
+  assert.equal(audit.httpStatus, null);
+  assert.equal(audit.security?.tls.certificateValid, false);
+  const certFinding = audit.findings.find((f) => f.id === 'sec-tls-certificate');
+  assert.equal(certFinding?.status, 'fail');
+  assert.match(certFinding?.evidence ?? '', /certificate has expired/);
+});
+
 test('SECURITY: stripCredentials removes token, secret and privateKey keys from bundles', () => {
   const input = {
     project: { clientName: 'Resort', token: 'tok_live_123' },
@@ -3107,6 +3298,138 @@ test('APPLY REPO FIXES INTEGRATION: bare git fixture supports --dry-run, --apply
 
     const headsAfterFail = (await runGit(['ls-remote', '--heads', bareDir], tmpRoot)).stdout;
     assert.equal(headsAfterFail.includes('refs/heads/fix/tourforge-fail-check'), false);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('APPLY REPO FIXES BUILD VERIFICATION: buildVerified true only when lint/build ran and passed, never on a dry run', async () => {
+  const execFile = promisify(execFileCb);
+  const runGit = async (args: string[], cwd: string) =>
+    execFile('git', args, { cwd, maxBuffer: 5 * 1024 * 1024 });
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tourforge-verify-fixture-'));
+  try {
+    const bareDir = path.join(tmpRoot, 'origin.git');
+    const seedDir = path.join(tmpRoot, 'seed');
+    await fs.mkdir(bareDir, { recursive: true });
+    await fs.mkdir(seedDir, { recursive: true });
+
+    await runGit(['init', '--bare'], bareDir);
+    await runGit(['symbolic-ref', 'HEAD', 'refs/heads/main'], bareDir);
+    await runGit(['init'], seedDir);
+    await runGit(['checkout', '-b', 'main'], seedDir);
+    await runGit(['config', 'user.name', 'Test Author'], seedDir);
+    await runGit(['config', 'user.email', 'test@example.com'], seedDir);
+
+    await fs.writeFile(path.join(seedDir, 'README.md'), '# Client Site\n', 'utf8');
+    await runGit(['add', '.'], seedDir);
+    await runGit(['commit', '-m', 'Initial commit'], seedDir);
+    await runGit(['remote', 'add', 'origin', bareDir], seedDir);
+    await runGit(['push', '-u', 'origin', 'main'], seedDir);
+
+    const writePackageJson = async (scripts: Record<string, string>) => {
+      await fs.writeFile(
+        path.join(seedDir, 'package.json'),
+        JSON.stringify({ name: 'client-site', private: true, scripts }, null, 2) + '\n',
+        'utf8'
+      );
+      await runGit(['add', 'package.json'], seedDir);
+      await runGit(['commit', '-m', 'Set scripts'], seedDir);
+      await runGit(['push', 'origin', 'main'], seedDir);
+    };
+
+    await writePackageJson({
+      lint: 'node -e "process.exit(0)"',
+      build: 'node -e "process.exit(0)"',
+    });
+
+    const secAudit = analyzePassiveSecurity({
+      finalUrl: 'https://client-site.example/',
+      isHttps: true,
+      html: '<!doctype html><html lang="en"><head><title>Client Site</title></head><body><h1>Client Site</h1></body></html>',
+      headers: { 'content-type': 'text/html' },
+    });
+    const audit = makeMinimalAudit([
+      ...secAudit.findings,
+      {
+        id: 'seo-robots',
+        category: 'seo',
+        label: 'Search crawler rules (robots.txt)',
+        status: 'fail',
+        evidence: 'Blanket Disallow: /',
+        fix: 'Allow crawlers',
+        businessImpact: 'Hidden from AI and search',
+        weight: 5,
+      },
+    ]);
+    audit.security = secAudit;
+    const bundle = buildAgentOutputBundle({
+      url: 'https://client-site.example/',
+      clientName: 'Client Site',
+      businessType: 'Boutique Resort',
+      audit,
+      scorecard: computeScorecard(audit, createEmptyManualFootprint(), createDefaultAssumptions()),
+      manual: createEmptyManualFootprint(),
+    });
+    const bundleJson = bundle as unknown as Record<string, unknown>;
+    const cloneUrl = pathToFileURL(bareDir).href;
+
+    // 1. Dry run with --trust-repo: nothing was verified, so buildVerified must be false
+    const dryRes = await executeApplyRepoFixes({
+      repo: 'agency/client-site',
+      bundle: bundleJson,
+      branch: 'fix/tourforge-verify-dry',
+      dryRun: true,
+      trustRepo: true,
+      deps: { cloneSource: cloneUrl },
+    });
+    assert.equal(dryRes.dryRun, true);
+    assert.equal(dryRes.buildVerified, false);
+    assert.match(dryRes.prBody, /Not build-verified/);
+
+    // 2. Apply with --trust-repo and passing lint/build: buildVerified is true
+    const prBodies: string[] = [];
+    const applyRes = await executeApplyRepoFixes({
+      repo: 'agency/client-site',
+      bundle: bundleJson,
+      branch: 'fix/tourforge-verify-ok',
+      dryRun: false,
+      trustRepo: true,
+      deps: {
+        cloneSource: cloneUrl,
+        createDraftPr: async (args) => {
+          prBodies.push(args.body);
+          return 'https://github.com/agency/client-site/pull/7';
+        },
+      },
+    });
+    assert.equal(applyRes.applied, true);
+    assert.equal(applyRes.buildVerified, true);
+    assert.match(applyRes.prBody, /Build-verified/);
+    assert.equal(prBodies.length, 1);
+    assert.match(prBodies[0], /Build-verified/);
+
+    // 3. Apply with --trust-repo but the repo defines no lint/build scripts:
+    // nothing ran, so buildVerified must stay false even though the apply succeeded
+    await writePackageJson({});
+    const noScriptsRes = await executeApplyRepoFixes({
+      repo: 'agency/client-site',
+      bundle: bundleJson,
+      branch: 'fix/tourforge-verify-noscripts',
+      dryRun: false,
+      trustRepo: true,
+      deps: {
+        cloneSource: cloneUrl,
+        createDraftPr: async (args) => {
+          prBodies.push(args.body);
+          return 'https://github.com/agency/client-site/pull/8';
+        },
+      },
+    });
+    assert.equal(noScriptsRes.applied, true);
+    assert.equal(noScriptsRes.buildVerified, false);
+    assert.match(noScriptsRes.prBody, /Not build-verified/);
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
   }

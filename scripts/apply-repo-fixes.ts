@@ -441,23 +441,29 @@ export async function executeApplyRepoFixes(options: {
       diff = redactSecretsFromText(diffRes.stdout);
     }
 
-    const prBody = buildDraftPrBody({
+    const outDirAbs = options.outDir ? path.resolve(options.outDir) : null;
+    const writeOutDirFiles = async (prBody: string) => {
+      if (!outDirAbs) return;
+      await fs.mkdir(outDirAbs, { recursive: true });
+      await Promise.all([
+        fs.writeFile(path.join(outDirAbs, 'apply-plan.json'), JSON.stringify(plan, null, 2), 'utf8'),
+        fs.writeFile(path.join(outDirAbs, 'apply-diff.patch'), diff, 'utf8'),
+        fs.writeFile(path.join(outDirAbs, 'pr-body.md'), prBody, 'utf8'),
+      ]);
+    };
+
+    // buildVerified must reflect what actually happened: a dry run verifies
+    // nothing, and --trust-repo only permits running lint/build — it never
+    // asserts success by itself. The unverified body is used for the dry-run
+    // and abort paths; the final body is rebuilt after verification ran.
+    const prBodyUnverified = buildDraftPrBody({
       bundle,
       plan,
       appliedFiles,
       skippedFiles,
-      buildVerified: trustRepo,
+      buildVerified: false,
     });
-
-    if (options.outDir) {
-      const outAbs = path.resolve(options.outDir);
-      await fs.mkdir(outAbs, { recursive: true });
-      await Promise.all([
-        fs.writeFile(path.join(outAbs, 'apply-plan.json'), JSON.stringify(plan, null, 2), 'utf8'),
-        fs.writeFile(path.join(outAbs, 'apply-diff.patch'), diff, 'utf8'),
-        fs.writeFile(path.join(outAbs, 'pr-body.md'), prBody, 'utf8'),
-      ]);
-    }
+    await writeOutDirFiles(prBodyUnverified);
 
     if (dryRun) {
       return {
@@ -466,13 +472,13 @@ export async function executeApplyRepoFixes(options: {
         dryRun: true,
         applied: false,
         abortedReason: null,
-        buildVerified: trustRepo,
+        buildVerified: false,
         plan,
         appliedFiles,
         skippedFiles,
         diff,
         prUrl: null,
-        prBody,
+        prBody: prBodyUnverified,
       };
     }
 
@@ -489,7 +495,7 @@ export async function executeApplyRepoFixes(options: {
         skippedFiles,
         diff,
         prUrl: null,
-        prBody,
+        prBody: prBodyUnverified,
       };
     }
 
@@ -516,6 +522,10 @@ export async function executeApplyRepoFixes(options: {
       );
     }
 
+    // buildVerified is only true when the repo's lint or build actually ran
+    // and passed. --trust-repo merely permits running those scripts; a repo
+    // without them, or a dry run, can never be build-verified.
+    let buildVerified = false;
     if (trustRepo && pkgJson?.scripts) {
       const hasDeps =
         Object.keys(pkgJson.dependencies ?? {}).length > 0 ||
@@ -537,7 +547,7 @@ export async function executeApplyRepoFixes(options: {
             skippedFiles,
             diff,
             prUrl: null,
-            prBody,
+            prBody: prBodyUnverified,
           };
         }
       }
@@ -558,9 +568,10 @@ export async function executeApplyRepoFixes(options: {
             skippedFiles,
             diff,
             prUrl: null,
-            prBody,
+            prBody: prBodyUnverified,
           };
         }
+        buildVerified = true;
       }
 
       if (pkgJson.scripts.build) {
@@ -579,11 +590,21 @@ export async function executeApplyRepoFixes(options: {
             skippedFiles,
             diff,
             prUrl: null,
-            prBody,
+            prBody: prBodyUnverified,
           };
         }
+        buildVerified = true;
       }
     }
+
+    const prBody = buildDraftPrBody({
+      bundle,
+      plan,
+      appliedFiles,
+      skippedFiles,
+      buildVerified,
+    });
+    await writeOutDirFiles(prBody);
 
     const commitMsg = `chore(tourforge): apply ${appliedFiles.length} deterministic visibility/security fix(es)`;
     const commitRes = await exec(
@@ -652,7 +673,7 @@ export async function executeApplyRepoFixes(options: {
       dryRun: false,
       applied: true,
       abortedReason: null,
-      buildVerified: trustRepo,
+      buildVerified,
       plan,
       appliedFiles,
       skippedFiles,
