@@ -7,6 +7,14 @@ import {
   ParsedLinks,
   SpeedMetrics,
 } from './types';
+import {
+  STAY_BOOKING_FIELD_HINTS,
+  buildBookDirectFinding,
+  classifyBookDirectHref,
+  collectBookDirectFacts,
+  detectBookDirectEngineHost,
+  isStayBookingPath,
+} from './bookDirect';
 
 export const BUSINESS_SCHEMA_TYPES = new Set([
   'LocalBusiness',
@@ -250,7 +258,7 @@ function collectJsonLdTypesAndDetails(
   }
 }
 
-export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
+export function parseHtmlWithCheerio(html: string, pageUrl?: string | null): ParsedHtmlFacts {
   const $ = cheerio.load(html);
 
   const title = $('head > title').first().text().replace(/\s+/g, ' ').trim();
@@ -343,6 +351,12 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
     agoda: [],
     airbnb: [],
     mapLinks: [],
+    onSiteBooking: [],
+    bookingEngines: [],
+    bookingEngineWidgets: [],
+    otaBooking: [],
+    otaReview: [],
+    otherBooking: [],
   };
 
   const pushUnique = (arr: string[], value: string) => {
@@ -394,6 +408,15 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
       pushUnique(links.mapLinks, href);
     }
 
+    // Book-direct classification (see src/audit/bookDirect.ts): the href
+    // decides — a bare "Book now" label alone is never proof.
+    const bookDirectClass = classifyBookDirectHref(href, pageUrl ?? null);
+    if (bookDirectClass.kind === 'onsite') pushUnique(links.onSiteBooking, bookDirectClass.url);
+    else if (bookDirectClass.kind === 'engine') pushUnique(links.bookingEngines, bookDirectClass.url);
+    else if (bookDirectClass.kind === 'ota-booking') pushUnique(links.otaBooking, bookDirectClass.url);
+    else if (bookDirectClass.kind === 'ota-review') pushUnique(links.otaReview, bookDirectClass.url);
+    else if (bookDirectClass.kind === 'other') pushUnique(links.otherBooking, bookDirectClass.url);
+
     const visibleText = $(el).text().replace(/\s+/g, ' ').trim();
     const isChatDirectCta =
       CHAT_HREF_CTA_PATTERN.test(href) && visibleText.length > 0 && visibleText.length <= 80;
@@ -425,6 +448,48 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
     }
   });
 
+  // Booking-engine widgets load from the engine's own domain (iframes, widget
+  // scripts, form actions). Only absolute http(s) sources can name an engine.
+  $('iframe[src], script[src], form[action]').each((_, el) => {
+    const src = ($(el).attr('src') || $(el).attr('action') || '').trim();
+    if (!src || !/^https?:\/\//i.test(src)) return;
+    try {
+      const u = new URL(src, pageUrl && pageUrl.length > 0 ? pageUrl : undefined);
+      if (detectBookDirectEngineHost(u.host)) {
+        pushUnique(links.bookingEngineWidgets, u.toString());
+      }
+    } catch {
+      // Unresolvable source: not classifiable.
+    }
+  });
+
+  // Stay-booking forms: a form whose action or fields ask for dates/guests.
+  let bookingFormCount = 0;
+  const bookingFormActions: string[] = [];
+  $('form').each((_, el) => {
+    const action = ($(el).attr('action') || '').trim();
+    const fieldHints = $(el)
+      .find('input,select,textarea')
+      .map((_i, f) => `${$(f).attr('name') || ''} ${$(f).attr('id') || ''} ${$(f).attr('placeholder') || ''}`)
+      .get()
+      .join(' ');
+    const actionIsBooking = action.length > 0 && isStayBookingPath(action.split('?')[0]);
+    if (actionIsBooking || STAY_BOOKING_FIELD_HINTS.test(fieldHints)) {
+      bookingFormCount++;
+      if (bookingFormActions.length < 5) {
+        let display = '(page itself)';
+        if (action.length > 0) {
+          try {
+            display = new URL(action, pageUrl && pageUrl.length > 0 ? pageUrl : undefined).toString();
+          } catch {
+            display = action;
+          }
+        }
+        bookingFormActions.push(display.length > 160 ? `${display.slice(0, 159)}…` : display);
+      }
+    }
+  });
+
   const formCount = $('form').length;
 
   return {
@@ -451,6 +516,8 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
     jsonLdDetails,
     links,
     formCount,
+    bookingFormCount,
+    bookingFormActions,
     ctaTexts: ctaTexts.slice(0, 16),
   };
 }
@@ -458,6 +525,7 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
 export interface BuildAutomatedFindingsInput {
   isHttps: boolean | null;
   fetchError: string | null;
+  homepageUrl?: string | null;
   contentError?: string | null;
   ttfbMs?: number | null;
   ttfbSampleCount?: number;
@@ -482,6 +550,7 @@ export function buildAutomatedFindings(input: BuildAutomatedFindingsInput): Audi
     speed,
     speedReason,
     xRobotsTag,
+    homepageUrl,
   } = input;
   const findings: AuditFinding[] = [];
   const unreachableMsg = contentError || fetchError || 'Page HTML could not be retrieved';
@@ -969,6 +1038,19 @@ export function buildAutomatedFindings(input: BuildAutomatedFindingsInput): Audi
       'Without an online form or booking path, overnight and weekend traffic turns into lost inquiries.',
     weight: 3,
   });
+
+  // "Can a guest book direct?" — homepage-only basis here; the sampled-page
+  // evidence is merged in serverAudit once verification has completed.
+  findings.push(
+    buildBookDirectFinding({
+      homepage: {
+        url: homepageUrl ?? null,
+        readable: !!parsed,
+        facts: parsed ? collectBookDirectFacts(parsed, homepageUrl ?? null) : null,
+      },
+      sampled: [],
+    })
+  );
 
   // --- SOCIAL PROFILE LINKS ON SITE ---
   const fbSite = parsed?.links.facebook.length ?? 0;

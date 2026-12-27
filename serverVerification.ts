@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core';
 import { MANUAL_VERIFICATION_CHECKS, SiteVerification, VerificationCheck } from './src/audit/verification.ts';
 import { parseHtmlWithCheerio } from './src/audit/htmlFindings.ts';
+import { collectBookDirectFacts } from './src/audit/bookDirect.ts';
 
 export async function inspectRenderedPage(page: Page, runtimeErrors: number): Promise<SiteVerification> {
   const desktop = await page.evaluate<{ unnamedFields: number; unnamedControls: number; brokenFragments: number; insecureForms: number; formCount: number; overflow: boolean; urls: string[] }>(String.raw`(() => {
@@ -62,12 +63,14 @@ export async function verifyNavigationLinks(verification: SiteVerification, fetc
       const result = await fetchPage(link.url);
       link.status = result.statusCode;
       if (/text\/html/i.test(result.contentType)) {
-        const facts = parseHtmlWithCheerio(result.text);
+        const facts = parseHtmlWithCheerio(result.text, link.url);
         link.title = facts.title.slice(0, 200);
         link.titleLength = facts.titleLength;
         link.metaDescriptionLength = facts.metaDescriptionLength;
         link.h1Count = facts.h1Count;
         link.noindex = facts.noindex || /noindex/i.test(result.headers?.['x-robots-tag'] ?? '');
+        // Book-direct facts from the already-fetched HTML (no extra crawling).
+        link.bookDirect = collectBookDirectFacts(facts, link.url);
       }
     } catch { link.error = 'Page could not be checked; review manually.'; }
   }));
