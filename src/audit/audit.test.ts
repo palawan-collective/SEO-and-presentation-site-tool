@@ -12,6 +12,7 @@ import {
   AUDIT_CATEGORIES,
   createDefaultAssumptions,
   createEmptyManualFootprint,
+  AuditFinding,
   AuditResult,
 } from './types';
 import {
@@ -33,10 +34,12 @@ import {
 import {
   AuditJobSkippedError,
   MAX_AUDIT_PENDING,
+  appendSampledPageEvidence,
   enqueueAudit,
   executeFullSiteAudit,
   parseRobotsAllowsIndexing,
   resolveHtmlContentAndFindings,
+  summarizeSampledPageProblems,
 } from '../../serverAudit';
 import {
   buildOutreachSummary,
@@ -1414,6 +1417,69 @@ test('REPORT ACCURACY: robots.txt groups with several User-agent lines share one
     parseRobotsAllowsIndexing('# Sitemap note\nUser-agent: *\n# disallow: /\nDisallow:\nAllow: /'),
     true
   );
+});
+
+test('REPORT ACCURACY: sampled page problems are reported on the homepage findings, naming each page', () => {
+  const links = [
+    {
+      url: 'https://resort.example/',
+      status: 200,
+      title: 'Resort',
+      titleLength: 6,
+      metaDescriptionLength: 0,
+      h1Count: 2,
+      noindex: false,
+    },
+    {
+      url: 'https://resort.example/booking?ref=x',
+      status: 200,
+      title: 'Book',
+      titleLength: 4,
+      metaDescriptionLength: 95,
+      h1Count: 1,
+      noindex: true,
+    },
+    {
+      url: 'https://resort.example/gallery',
+      status: 200,
+      title: 'Gallery of Island Tours and Unforgettable Day Trips',
+      titleLength: 52,
+      metaDescriptionLength: 120,
+      h1Count: 1,
+      noindex: false,
+    },
+  ];
+  const summaries = summarizeSampledPageProblems(links);
+
+  assert.match(
+    summaries['seo-title-length'] ?? '',
+    /2 of 3 have titles outside 30–60 chars/
+  );
+  assert.match(summaries['seo-title-length'] ?? '', /\//);
+  assert.match(summaries['seo-meta-description'] ?? '', /\(\/ missing\)/);
+  assert.match(summaries['seo-h1-single'] ?? '', /1 of 3 have an H1 problem/);
+  assert.match(summaries['seo-noindex'] ?? '', /\/booking\?ref=x/);
+
+  const findings: AuditFinding[] = [
+    {
+      id: 'seo-title-length',
+      category: 'seo',
+      label: 'Page title length (30–60 chars)',
+      status: 'warn',
+      evidence: '6 chars ("Resort")',
+      fix: 'Fix the title.',
+      businessImpact: 'Titles drive search clicks.',
+      weight: 4,
+    },
+  ];
+  appendSampledPageEvidence(findings, links);
+  assert.match(findings[0].evidence, /Sampled pages: 2 of 3/);
+
+  // No problems → no appended evidence
+  const clean = summarizeSampledPageProblems([
+    { url: 'https://resort.example/', status: 200, title: 'x'.repeat(40), titleLength: 40, metaDescriptionLength: 100, h1Count: 1, noindex: false },
+  ]);
+  assert.deepEqual(clean, {});
 });
 
 

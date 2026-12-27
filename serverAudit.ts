@@ -547,6 +547,85 @@ export function enqueueAudit(
 
 const JS_SHELL_HARD_CAP_MS = 45_000;
 
+function sampledPagePath(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.pathname || '/'}${u.search}`;
+  } catch {
+    return url.length > 48 ? `${url.slice(0, 45)}...` : url;
+  }
+}
+
+// Same thresholds as the on-page findings: title 30–60 (warn to 75), meta
+// description 70–160 (warn to 200), exactly one H1, and no noindex anywhere.
+export function summarizeSampledPageProblems(
+  links: NonNullable<AuditResult['verification']>['links']
+): Record<string, string> {
+  const sampled = links.filter(
+    (l) => l.status !== null && l.status < 400 && typeof l.titleLength === 'number'
+  );
+  if (sampled.length === 0) return {};
+
+  const out: Record<string, string> = {};
+  const detail = (l: (typeof sampled)[number]): string => sampledPagePath(l.url);
+
+  const titleProblems = sampled.filter(
+    (l) => (l.titleLength as number) < 30 || (l.titleLength as number) > 60
+  );
+  if (titleProblems.length > 0) {
+    out['seo-title-length'] = `Sampled pages: ${titleProblems.length} of ${sampled.length} have titles outside 30–60 chars (${titleProblems
+      .slice(0, 5)
+      .map((l) => `${detail(l)} ${(l.titleLength as number) === 0 ? 'missing' : `${l.titleLength} chars`}`)
+      .join(', ')})`;
+  }
+
+  const descProblems = sampled.filter(
+    (l) =>
+      typeof l.metaDescriptionLength === 'number' &&
+      ((l.metaDescriptionLength as number) < 70 || (l.metaDescriptionLength as number) > 160)
+  );
+  if (descProblems.length > 0) {
+    out['seo-meta-description'] = `Sampled pages: ${descProblems.length} of ${sampled.length} have meta descriptions outside 70–160 chars (${descProblems
+      .slice(0, 5)
+      .map(
+        (l) =>
+          `${detail(l)} ${(l.metaDescriptionLength as number) === 0 ? 'missing' : `${l.metaDescriptionLength} chars`}`
+      )
+      .join(', ')})`;
+  }
+
+  const h1Problems = sampled.filter((l) => typeof l.h1Count === 'number' && l.h1Count !== 1);
+  if (h1Problems.length > 0) {
+    out['seo-h1-single'] = `Sampled pages: ${h1Problems.length} of ${sampled.length} have an H1 problem (${h1Problems
+      .slice(0, 5)
+      .map((l) => `${detail(l)} ${(l.h1Count as number) === 0 ? 'no H1' : `${l.h1Count} H1s`}`)
+      .join(', ')})`;
+  }
+
+  const noindexPages = sampled.filter((l) => l.noindex === true);
+  if (noindexPages.length > 0) {
+    out['seo-noindex'] = `Sampled pages: ${noindexPages.length} of ${sampled.length} carry a noindex directive (${noindexPages
+      .slice(0, 5)
+      .map(detail)
+      .join(', ')})`;
+  }
+
+  return out;
+}
+
+export function appendSampledPageEvidence(
+  findings: AuditFinding[],
+  links: NonNullable<AuditResult['verification']>['links']
+): void {
+  const summaries = summarizeSampledPageProblems(links);
+  for (const finding of findings) {
+    const extra = summaries[finding.id];
+    if (extra && !finding.evidence.includes(extra)) {
+      finding.evidence = `${finding.evidence} ${extra}`;
+    }
+  }
+}
+
 export async function renderPageWithPlaywright(
   targetUrl: string,
   signal?: AbortSignal,
@@ -1115,6 +1194,7 @@ export async function executeFullSiteAudit(
     });
 
     const findings: AuditFinding[] = [...baseFindings, ...security.findings];
+    appendSampledPageEvidence(findings, state.verification?.links ?? []);
 
     const aiReadiness: AiReadinessResult = {
       robotsChecked: robotsTxt.exists !== null,

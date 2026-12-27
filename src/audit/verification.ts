@@ -9,7 +9,13 @@ export const SiteVerificationSchema = z.object({
   checkedAt: z.string(), finalUrl: z.string(),
   viewports: z.array(z.object({ width: z.number(), height: z.number(), horizontalOverflow: z.boolean() })),
   checks: z.array(VerificationCheckSchema),
-  links: z.array(z.object({ url: z.string(), status: z.number().nullable(), title: z.string(), error: z.string().optional() })),
+  links: z.array(z.object({
+    url: z.string(), status: z.number().nullable(), title: z.string(), error: z.string().optional(),
+    titleLength: z.number().nullable().optional(),
+    metaDescriptionLength: z.number().nullable().optional(),
+    h1Count: z.number().nullable().optional(),
+    noindex: z.boolean().nullable().optional(),
+  })),
   scope: z.string(),
 });
 export type SiteVerification = z.infer<typeof SiteVerificationSchema>;
