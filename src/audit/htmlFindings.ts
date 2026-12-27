@@ -30,14 +30,26 @@ const CTA_IGNORE_PATTERN =
 const CHAT_HREF_CTA_PATTERN =
   /(?:^|\/\/)(?:wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|(?:www\.)?(?:m\.me|messenger\.com))\b|^viber:\/\//i;
 
-const BOT_WALL_PATTERN =
-  /just a moment|attention required|checking your browser|access denied|captcha|ddos protection|verify you are human|cf-chl/i;
+// HTTP 200 bot-wall detection. Bare words like "captcha" or "just a moment"
+// occur in ordinary content ("protected by reCAPTCHA", "just a moment from
+// the beach"), so on a 200 response a page only counts as a bot wall when it
+// carries specific challenge wording in the body (on short, challenge-like
+// pages), a challenge-only <title>, or challenge-only DOM markers. Status
+// codes 403/429/503 stay unconditional.
+const BOT_WALL_TITLE_PATTERN =
+  /^(?:just a moment\b[.!?…]*(?:\s*[|–—-]\s.*)?$|attention required|checking your browser|access denied|ddos-guard|verifying (?:that )?you are human|verify (?:that )?you are human|captcha\b)/i;
 
-// Bot-protection interstitials are tiny documents. A real content page that
-// merely mentions "reCAPTCHA" or "captcha" in a footer runs to thousands of
-// characters, so the body-text signal is only trusted on short challenge-like
-// pages. The <title> and HTTP status signals stay unconditional.
-const BOT_WALL_BODY_MAX_CHARS = 4000;
+const BOT_WALL_BODY_PATTERN =
+  /verify (?:that )?you are human|verifying you are human|confirm (?:that )?you are human|checking your browser|enable javascript and cookies|complete the (?:security check|captcha|challenge)|press & hold|are you a robot|access to this page has been denied|you have been blocked|incapsula incident id|imperva incident id|performance & security by cloudflare/i;
+
+const BOT_WALL_HTML_MARKER_PATTERN =
+  /\bcf-chl\b|cf-chl-|cf-browser-verification|cf-error-details|cf-please-wait|_Incapsula_Resource/i;
+
+// Bot-protection interstitials are tiny documents; real challenge pages run
+// to a few hundred visible characters. Specific wording is only trusted on
+// pages that size, so a longer article mentioning one of those phrases is
+// never classified as a challenge.
+const BOT_WALL_BODY_MAX_CHARS = 2000;
 
 const SOFT_404_PATTERN = /404|not found|page not found|nothing here/i;
 
@@ -68,12 +80,14 @@ export function inspectHtmlContent(html: string, httpStatus: number | null): Htm
     .replace(/\s+/g, ' ')
     .trim();
 
+  const titleLooksLikeChallenge = BOT_WALL_TITLE_PATTERN.test(title);
   const bodyLooksLikeChallenge =
     visibleBodyText.length > 0 &&
     visibleBodyText.length <= BOT_WALL_BODY_MAX_CHARS &&
-    BOT_WALL_PATTERN.test(visibleBodyText);
+    (BOT_WALL_BODY_PATTERN.test(visibleBodyText) ||
+      BOT_WALL_HTML_MARKER_PATTERN.test(html || ''));
 
-  if (BOT_WALL_PATTERN.test(title) || bodyLooksLikeChallenge) {
+  if (titleLooksLikeChallenge || bodyLooksLikeChallenge) {
     return {
       classification: 'bot-wall',
       visibleBodyLength: visibleBodyText.length,

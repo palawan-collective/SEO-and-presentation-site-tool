@@ -883,6 +883,95 @@ test('REPORT ACCURACY: body-text bot-wall signal only fires on short challenge-l
   assert.equal(inspectHtmlContent('<html><body>Denied</body></html>', 403).classification, 'bot-wall');
 });
 
+test('REPORT ACCURACY: HTTP 200 bot-wall requires specific challenge wording or markers, not bare words', () => {
+  // ~1,200-character normal page mentioning both phrases that used to
+  // false-positive ("protected by reCAPTCHA", "just a moment from the beach").
+  const normalLongHtml = `<!doctype html>
+<html lang="en">
+  <head><title>Palawan Adventures | Island Hopping Tours</title></head>
+  <body>
+    <h1>Island Hopping Tours</h1>
+    <p>Our booking form is protected by reCAPTCHA, and it takes just a moment from the beach to the first lagoon.</p>
+    ${'<p>Guests love the Palawan lagoon cruises, grilled seafood lunches and sunset paddles between the limestone cliffs of Bacuit Bay, with licensed boats and certified guides.</p>'.repeat(6)}
+  </body>
+</html>`;
+  const inspection = inspectHtmlContent(normalLongHtml, 200);
+  const bodyLength = inspection.visibleBodyLength;
+  assert.ok(bodyLength > 1000 && bodyLength < 1500, `fixture body is ${bodyLength} chars`);
+  assert.equal(inspection.classification, 'normal');
+
+  // Short normal pages: bare challenge words alone are never sufficient.
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Sunset Cruises</title></head><body><p>Just a moment from the beach — sunset cruises now boarding nightly.</p></body></html>',
+      200
+    ).classification,
+    'normal'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><body><p>Our booking form is protected by reCAPTCHA. Daily tours leave from the beach at 9 am.</p></body></html>',
+      200
+    ).classification,
+    'normal'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><body><p>Learn how we reduced access denied errors on the booking page last month.</p></body></html>',
+      200
+    ).classification,
+    'normal'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Just a Moment of Your Time | Beach Diaries</title></head><body><p>A short diary entry about patience at the pier.</p></body></html>',
+      200
+    ).classification,
+    'normal'
+  );
+
+  // Real challenge pages (HTTP 200) are still caught.
+  const cfManaged = `<!doctype html>
+<html><head><title>Just a moment...</title></head>
+<body><div class="cf-chl-widget cf-chl-widget-k8sdf"></div>
+<script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script>
+<div id="cf-please-wait">Please stand by, while we are checking your browser!</div>
+<p>Verify you are human by completing the action below. Performance &amp; security by Cloudflare</p></body></html>`;
+  assert.equal(inspectHtmlContent(cfManaged, 200).classification, 'bot-wall');
+
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Checking your browser before accessing lagoon.example</title></head><body><p>Please stand by, while we are checking your browser! Please enable Cookies and reload the page.</p></body></html>',
+      200
+    ).classification,
+    'bot-wall'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Attention Required! | Cloudflare</title></head><body><p>Sorry, you have been blocked. Cloudflare Ray ID: 8f2c9d0e1a2b3c4d</p></body></html>',
+      200
+    ).classification,
+    'bot-wall'
+  );
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Site access</title></head><body>Request unsuccessful. Incapsula incident ID: 123400000012345678-987654321</body></html>',
+      200
+    ).classification,
+    'bot-wall'
+  );
+  // Specific challenge wording without any vendor markers, tiny body.
+  assert.equal(
+    inspectHtmlContent(
+      '<html><head><title>Site access</title></head><body><p>To continue, complete the security check below. Press &amp; hold to confirm you are not a robot.</p></body></html>',
+      200
+    ).classification,
+    'bot-wall'
+  );
+  // Status codes stay unconditional.
+  assert.equal(inspectHtmlContent('<html><body>Anything at all</body></html>', 429).classification, 'bot-wall');
+});
+
 test('REPORT ACCURACY: noindex from meta robots, meta googlebot and X-Robots-Tag fails with top SEO weight', async () => {
   const baseInput = {
     isHttps: true,
