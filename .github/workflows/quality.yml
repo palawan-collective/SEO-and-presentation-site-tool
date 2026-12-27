@@ -40,3 +40,20 @@ jobs:
       - run: npm run test:personal
       - name: Check production dependencies
         run: npm audit --omit=dev --audit-level=high
+
+  docker-verify:
+    # Guards the patch-package patch: the Dockerfile must copy patches/ before
+    # npm ci, otherwise domutils ships unpatched and every cheerio selector
+    # query throws "adapter.isTag is not a function" at runtime.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t tourforge-lite:ci .
+      - name: Assert the domutils patch was applied inside the image
+        run: |
+          docker run --rm tourforge-lite:ci grep -c 'Compatibility re-exports' /app/node_modules/domutils/dist/index.js
+      - name: Real cheerio parse inside the container
+        run: |
+          docker run --rm tourforge-lite:ci node -e 'const cheerio=require("cheerio");const $=cheerio.load("<html><body><ul><li>hello</li></ul></body></html>");const t=$("li").text();if(t!=="hello"){console.error("cheerio parse broken: "+t);process.exit(1)}console.log("cheerio parse ok in container: "+t)'
