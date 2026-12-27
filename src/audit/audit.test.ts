@@ -49,6 +49,7 @@ import {
   getLetterGrade,
   getRagBand,
 } from './scorecard';
+import { buildBookDirectFinding, collectBookDirectFacts } from './bookDirect';
 import { buildValidatedJsonLd, selectJsonLdBusinessType } from './jsonLd';
 import { migrateImportedBundle } from './bundleMigration';
 import {
@@ -178,8 +179,18 @@ function makeMinimalAudit(findings: AuditResult['findings']): AuditResult {
         agoda: [],
         airbnb: [],
         mapLinks: [],
+        onSiteBooking: [],
+        bookingEngines: [],
+        bookingEngineWidgets: [],
+        otaBooking: [],
+        otaReview: [],
+        reservationForms: [],
+        otherBooking: [],
       },
       formCount: 1,
+      bookingFormCount: 0,
+      bookingFormActions: [],
+      newsletterFormCount: 0,
       ctaTexts: ['Book Now'],
     },
     robotsTxt: { exists: true, allowsIndexing: true },
@@ -3433,6 +3444,490 @@ test('APPLY REPO FIXES BUILD VERIFICATION: buildVerified true only when lint/bui
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+test('CONTACT BOOK DIRECT: link classification separates on-site pages, engines, OTA booking, OTA reviews and enquiry channels', () => {
+  const parsed = parseHtmlWithCheerio(
+    `<html><head><title>Island View Resort | El Nido</title></head><body>
+      <a href="/book-now">Book now</a>
+      <a href="https://hotels.cloudbeds.com/reservation/ab12">Reserve online</a>
+      <a href="https://www.agoda.com/island-view">Agoda</a>
+      <a href="https://www.booking.com/hotel/island-view">Booking.com</a>
+      <a href="https://www.airbnb.com/rooms/12345/reviews">Guest reviews</a>
+      <a href="https://www.expedia.com/Island-View-Hotel.d123">Expedia</a>
+      <a href="https://www.traveloka.com/en-ph/hotel/island-view">Traveloka</a>
+      <a href="https://hk.trip.com/hotels/island-view">Trip.com</a>
+      <a href="https://www.hostelworld.com/stays/12345">Hostelworld</a>
+      <a href="https://www.klook.com/activity/77-island-tour">Klook</a>
+      <a href="https://www.tripadvisor.com/Hotel_Review-g123-d456">TripAdvisor</a>
+      <a href="https://islandview.ph/tours">Our tours</a>
+      <a href="#book">Book</a>
+      <form action="/reserve"><input name="checkin" /><input name="guests" /></form>
+      <a href="https://wa.me/639171234567">WhatsApp us</a>
+    </body></html>`,
+    'https://islandview.ph/'
+  );
+
+  assert.deepEqual(parsed.links.onSiteBooking, ['https://islandview.ph/book-now']);
+  assert.deepEqual(parsed.links.bookingEngines, ['https://hotels.cloudbeds.com/reservation/ab12']);
+  const otaHosts = parsed.links.otaBooking.map((u) => new URL(u).host);
+  assert.ok(otaHosts.includes('www.agoda.com'));
+  assert.ok(otaHosts.includes('www.booking.com'));
+  assert.ok(otaHosts.includes('www.expedia.com'));
+  assert.ok(otaHosts.includes('www.traveloka.com'));
+  assert.ok(otaHosts.includes('hk.trip.com'));
+  assert.ok(otaHosts.includes('www.hostelworld.com'));
+  assert.ok(otaHosts.includes('www.klook.com'));
+  assert.equal(
+    parsed.links.otaReview.some((u) => /airbnb\.com\/rooms\/12345\/reviews/.test(u)),
+    true,
+    'Airbnb reviews page is a review link, not a booking link'
+  );
+  assert.equal(parsed.bookingFormCount, 1);
+  assert.match(parsed.bookingFormActions[0] ?? '', /\/reserve/);
+
+  const facts = collectBookDirectFacts(parsed, 'https://islandview.ph/');
+  assert.equal(facts.lodging, true);
+  assert.equal(facts.enquiry.some((e) => /WhatsApp/.test(e)), true);
+  assert.equal(
+    facts.otaReview.some((r) => /airbnb\.com\/rooms\/12345\/reviews/.test(r.url)),
+    true
+  );
+});
+
+test('CONTACT BOOK DIRECT: PASS for on-site booking page, known booking engine, and mixed direct plus OTA links', () => {
+  const lodgingHtml = (inner: string) =>
+    `<html><head><title>Island View Resort | El Nido Palawan</title></head><body>${inner}</body></html>`;
+
+  // PASS: on-site booking page (bare "Book now" label counts only because the href points on-site)
+  const onSite = buildBookDirectFinding({
+    homepage: {
+      url: 'https://islandview.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(
+          lodgingHtml('<a href="/book-now">Book now</a>'),
+          'https://islandview.ph/'
+        ),
+        'https://islandview.ph/'
+      ),
+    },
+    sampled: [],
+  });
+  assert.equal(onSite.status, 'pass');
+  assert.match(onSite.evidence, /\/book-now/);
+  assert.match(onSite.evidence, /homepage/);
+
+  // PASS: known booking engine
+  const engine = buildBookDirectFinding({
+    homepage: {
+      url: 'https://islandview.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(
+          lodgingHtml('<a href="https://hotels.cloudbeds.com/reservation/ab12">Book now</a>'),
+          'https://islandview.ph/'
+        ),
+        'https://islandview.ph/'
+      ),
+    },
+    sampled: [],
+  });
+  assert.equal(engine.status, 'pass');
+  assert.match(engine.evidence, /Cloudbeds/);
+  assert.match(engine.evidence, /hotels\.cloudbeds\.com\/reservation\/ab12/);
+
+  // PASS: mixed direct plus OTA links — direct wins
+  const mixed = buildBookDirectFinding({
+    homepage: {
+      url: 'https://islandview.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(
+          lodgingHtml(
+            '<a href="/booking">Book direct</a><a href="https://www.agoda.com/island-view">Book on Agoda</a><a href="https://www.booking.com/hotel/island-view">Booking.com</a>'
+          ),
+          'https://islandview.ph/'
+        ),
+        'https://islandview.ph/'
+      ),
+    },
+    sampled: [],
+  });
+  assert.equal(mixed.status, 'pass');
+  assert.match(mixed.evidence, /\/booking/);
+  assert.match(mixed.evidence, /agoda\.com\/island-view/);
+});
+
+test('CONTACT BOOK DIRECT: WARN when only enquiry channels, FAIL when only OTA booking links', () => {
+  const lodgingHtml = (inner: string) =>
+    `<html><head><title>Island View Resort | El Nido Palawan</title></head><body>${inner}</body></html>`;
+
+  // WARN: only direct enquiry (WhatsApp, phone, email)
+  const enquiry = buildBookDirectFinding({
+    homepage: {
+      url: 'https://islandview.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(
+          lodgingHtml(
+            '<a href="https://wa.me/639171234567">WhatsApp</a><a href="tel:+639171234567">Call</a><a href="mailto:stay@islandview.ph">Email</a>'
+          ),
+          'https://islandview.ph/'
+        ),
+        'https://islandview.ph/'
+      ),
+    },
+    sampled: [],
+  });
+  assert.equal(enquiry.status, 'warn');
+  assert.match(enquiry.evidence, /WhatsApp/);
+  assert.match(enquiry.evidence, /tel:\+639171234567/);
+
+  // FAIL: the only booking path points to third-party sites, even with a bare "Book now" label
+  const otaOnly = buildBookDirectFinding({
+    homepage: {
+      url: 'https://islandview.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(
+          lodgingHtml(
+            '<a href="https://www.agoda.com/island-view">Book now</a><a href="https://www.booking.com/hotel/island-view">See rates</a>'
+          ),
+          'https://islandview.ph/'
+        ),
+        'https://islandview.ph/'
+      ),
+    },
+    sampled: [],
+  });
+  assert.equal(otaOnly.status, 'fail');
+  assert.match(otaOnly.evidence, /agoda\.com\/island-view/);
+  assert.match(otaOnly.evidence, /booking\.com\/hotel\/island-view/);
+
+  // An OTA review page alone is not a booking path: reviews + enquiry channels stays WARN
+  const reviewOnly = buildBookDirectFinding({
+    homepage: {
+      url: 'https://islandview.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(
+          lodgingHtml(
+            '<a href="https://www.airbnb.com/rooms/12345/reviews">Airbnb reviews</a><a href="https://wa.me/639171234567">WhatsApp</a>'
+          ),
+          'https://islandview.ph/'
+        ),
+        'https://islandview.ph/'
+      ),
+    },
+    sampled: [],
+  });
+  assert.equal(reviewOnly.status, 'warn');
+  assert.match(reviewOnly.evidence, /airbnb\.com\/rooms\/12345\/reviews/);
+});
+
+test('CONTACT BOOK DIRECT: UNKNOWN for unreadable pages and non-lodging businesses; sampled pages refine the result', () => {
+  const lodgingHtml = (inner: string) =>
+    `<html><head><title>Island View Resort | El Nido Palawan</title></head><body>${inner}</body></html>`;
+
+  // UNKNOWN: page blocked or unreadable
+  const unreadable = buildBookDirectFinding({
+    homepage: { url: 'https://islandview.ph/', readable: false, facts: null },
+    sampled: [],
+  });
+  assert.equal(unreadable.status, 'unknown');
+
+  // UNKNOWN: nothing shows the business offers accommodation — never fail a non-lodging business
+  const diveShop = buildBookDirectFinding({
+    homepage: {
+      url: 'https://elnidodive.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(
+          '<html><head><title>El Nido Dive Center | Daily dive trips and courses</title></head><body><a href="https://www.agoda.com/some-hotel">Partner hotel</a></body></html>',
+          'https://elnidodive.ph/'
+        ),
+        'https://elnidodive.ph/'
+      ),
+    },
+    sampled: [],
+  });
+  assert.equal(diveShop.status, 'unknown');
+  assert.match(diveShop.evidence, /accommodation/);
+
+  // Sampled pages refine the result and name the page each link is on
+  const homepageWarn = buildBookDirectFinding({
+    homepage: {
+      url: 'https://islandview.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(
+          lodgingHtml('<a href="https://wa.me/639171234567">WhatsApp</a>'),
+          'https://islandview.ph/'
+        ),
+        'https://islandview.ph/'
+      ),
+    },
+    sampled: [
+      {
+        url: 'https://islandview.ph/tours',
+        readable: true,
+        facts: {
+          directPages: [],
+          bookingFormActions: [],
+          engines: [],
+          otaBooking: [{ name: 'Booking.com', url: 'https://www.booking.com/hotel/island-view' }],
+          otaReview: [],
+          otherBooking: [],
+          reservationForms: [],
+          enquiry: [],
+          lodging: true,
+        },
+      },
+    ],
+  });
+  assert.equal(homepageWarn.status, 'warn'); // sampled OTA + direct enquiry channels: guests can still enquire direct
+  assert.match(homepageWarn.evidence, /\/tours/);
+  assert.match(homepageWarn.evidence, /booking\.com\/hotel\/island-view/);
+
+  const sampledEngine = buildBookDirectFinding({
+    homepage: {
+      url: 'https://islandview.ph/',
+      readable: true,
+      facts: collectBookDirectFacts(
+        parseHtmlWithCheerio(lodgingHtml(''), 'https://islandview.ph/'),
+        'https://islandview.ph/'
+      ),
+    },
+    sampled: [
+      {
+        url: 'https://islandview.ph/stay',
+        readable: true,
+        facts: {
+          directPages: [],
+          bookingFormActions: [],
+          engines: [{ name: 'Beds24', url: 'https://www.beds24.com/booking/islandview' }],
+          otaBooking: [],
+          otaReview: [],
+          otherBooking: [],
+          reservationForms: [],
+          enquiry: [],
+          lodging: true,
+        },
+      },
+    ],
+  });
+  assert.equal(sampledEngine.status, 'pass');
+  assert.match(sampledEngine.evidence, /\/stay/);
+  assert.match(sampledEngine.evidence, /Beds24/);
+});
+
+test('CONTACT BOOK DIRECT: finding feeds score, repair list, and leaves the lost-leads estimate unchanged', () => {
+  const contactFindings = (bookDirect: AuditFinding): AuditFinding[] => [
+    {
+      id: 'contact-tel',
+      category: 'contact',
+      label: 'Clickable phone link',
+      status: 'pass',
+      evidence: '1 tel: link',
+      fix: 'Keep the tel: link.',
+      businessImpact: 'Mobile callers can tap to call.',
+      weight: 3,
+    },
+    {
+      id: 'contact-messaging',
+      category: 'contact',
+      label: 'Direct messaging link',
+      status: 'pass',
+      evidence: 'WhatsApp=1',
+      fix: 'Keep the chat button.',
+      businessImpact: 'Chat converts.',
+      weight: 5,
+    },
+    {
+      id: 'contact-booking-cta',
+      category: 'contact',
+      label: 'Clear booking CTA',
+      status: 'pass',
+      evidence: 'Matched: Book Now',
+      fix: 'Keep the button.',
+      businessImpact: 'CTAs convert.',
+      weight: 5,
+    },
+    {
+      id: 'contact-form-or-booking',
+      category: 'contact',
+      label: 'Lead capture form or booking path',
+      status: 'pass',
+      evidence: '1 form, 1 CTA',
+      fix: 'Keep the form.',
+      businessImpact: 'Overnight traffic can enquire.',
+      weight: 3,
+    },
+    bookDirect,
+  ];
+
+  const passBookDirect: AuditFinding = {
+    id: 'contact-book-direct',
+    category: 'contact',
+    label: 'Guests can book direct on the website',
+    status: 'pass',
+    evidence: 'On-site booking page /book-now on the homepage.',
+    fix: 'Keep it easy to find.',
+    businessImpact: 'You keep the guest relationship.',
+    weight: 5,
+  };
+  const warnBookDirect: AuditFinding = {
+    ...passBookDirect,
+    status: 'warn',
+    evidence: 'Guests can only enquire: WhatsApp link.',
+  };
+
+  const manual = createEmptyManualFootprint();
+  const assumptions = createDefaultAssumptions();
+  const assumptionsWithTraffic = { ...assumptions, monthlyVisitors: 2000, avgBookingValuePhp: 3500 };
+
+  const allPass = computeScorecard(
+    makeMinimalAudit(contactFindings(passBookDirect)),
+    manual,
+    assumptionsWithTraffic
+  );
+  const bookDirectWarn = computeScorecard(
+    makeMinimalAudit(contactFindings(warnBookDirect)),
+    manual,
+    assumptionsWithTraffic
+  );
+
+  const contactAllPass = allPass.categories.find((c) => c.id === 'contact')?.score ?? -1;
+  const contactWarn = bookDirectWarn.categories.find((c) => c.id === 'contact')?.score ?? -1;
+  assert.equal(contactAllPass, 100);
+  assert.ok(contactWarn < 100, `warn on book-direct must lower the contact score (${contactWarn})`);
+  assert.equal(bookDirectWarn.overallScore !== allPass.overallScore, true);
+
+  // The lost-leads estimate must not read the new finding
+  const estimateWithPass = computeIgnoredLeadsEstimate(
+    contactFindings(passBookDirect),
+    manual,
+    assumptionsWithTraffic
+  );
+  const estimateWithWarn = computeIgnoredLeadsEstimate(
+    contactFindings(warnBookDirect),
+    manual,
+    assumptionsWithTraffic
+  );
+  assert.deepEqual(
+    {
+      low: estimateWithWarn.revenueLostPhpLow,
+      high: estimateWithWarn.revenueLostPhpHigh,
+      pct: estimateWithWarn.effectiveLossPct,
+    },
+    {
+      low: estimateWithPass.revenueLostPhpLow,
+      high: estimateWithPass.revenueLostPhpHigh,
+      pct: estimateWithPass.effectiveLossPct,
+    }
+  );
+  assert.notEqual(estimateWithWarn.revenueLostPhpLow, null);
+
+  // The repair list (repo change checklist) includes the finding with contact component paths
+  const checklistAudit = makeMinimalAudit(contactFindings({ ...warnBookDirect }));
+  const checklist = buildRepoChangeChecklist(
+    checklistAudit,
+    buildAiReadinessSummary(checklistAudit),
+    'business'
+  );
+  const bookDirectAction = checklist.find((a) => a.findingId === 'contact-book-direct');
+  assert.notEqual(bookDirectAction, undefined);
+  assert.equal(
+    bookDirectAction?.targetRepoPaths.some((p) => p.startsWith('src/components/')),
+    true
+  );
+});
+
+test('CONTACT BOOK DIRECT field corrections: enquiry WARN, unlisted engine UNKNOWN, booking subdomain PASS, Google Form WARN, newsletter FAIL', () => {
+  const buildFinding = (inner: string) =>
+    buildBookDirectFinding({
+      homepage: {
+        url: 'https://palmcove.ph/',
+        readable: true,
+        facts: collectBookDirectFacts(
+          parseHtmlWithCheerio(
+            `<html><head><title>Palm Cove Resort | Palawan Beach Stays</title></head><body>${inner}</body></html>`,
+            'https://palmcove.ph/'
+          ),
+          'https://palmcove.ph/'
+        ),
+      },
+      sampled: [],
+    });
+  const agoda = '<a href="https://www.agoda.com/palm-cove-resort">Book on Agoda</a>';
+
+  // 1. Agoda + WhatsApp → WARN (was FAIL). FAIL only when there is no direct way to book or enquire.
+  const agodaWhatsapp = buildFinding(`${agoda}<a href="https://wa.me/639171234567">WhatsApp us</a>`);
+  assert.equal(agodaWhatsapp.status, 'warn');
+  assert.match(agodaWhatsapp.evidence, /wa\.me\/639171234567/);
+  assert.match(agodaWhatsapp.evidence, /agoda\.com\/palm-cove-resort/);
+
+  // 1b. Agoda + phone and Messenger → WARN
+  const agodaPhoneMessenger = buildFinding(
+    `${agoda}<a href="tel:+639171234567">Call us</a><a href="https://m.me/palmcove">Messenger</a>`
+  );
+  assert.equal(agodaPhoneMessenger.status, 'warn');
+  assert.match(agodaPhoneMessenger.evidence, /tel:\+639171234567/);
+  assert.match(agodaPhoneMessenger.evidence, /m\.me\/palmcove/);
+
+  // 2. Agoda + "Book now" to an unlisted external engine → UNKNOWN for manual review (was FAIL)
+  const agodaSirvoy = buildFinding(
+    `${agoda}<a href="https://secured.sirvoy.com/book">Book now</a>`
+  );
+  assert.equal(agodaSirvoy.status, 'unknown');
+  assert.match(agodaSirvoy.evidence, /secured\.sirvoy\.com\/book/);
+
+  // 3. Agoda + "Book now" to book.<the resort's own domain> → PASS (was FAIL)
+  const agodaOwnSubdomain = buildFinding(`${agoda}<a href="https://book.palmcove.ph/">Book now</a>`);
+  assert.equal(agodaOwnSubdomain.status, 'pass');
+  assert.match(agodaOwnSubdomain.evidence, /book\.palmcove\.ph/);
+
+  // 3b. booking path on a www./bare-domain variant of the resort's own domain → PASS
+  const agodaOwnPath = buildFinding(`${agoda}<a href="https://www.palmcove.ph/book-online">Book now</a>`);
+  assert.equal(agodaOwnPath.status, 'pass');
+  assert.match(agodaOwnPath.evidence, /www\.palmcove\.ph\/book-online/);
+
+  // 4. Agoda + "Reserve your stay" to a Google Form → WARN (was FAIL)
+  const agodaGoogleForm = buildFinding(
+    `${agoda}<a href="https://forms.gle/xReserveExample123">Reserve your stay</a>`
+  );
+  assert.equal(agodaGoogleForm.status, 'warn');
+  assert.match(agodaGoogleForm.evidence, /forms\.gle\/xReserveExample123/);
+
+  // 5. Agoda + newsletter signup only → FAIL (was PASS: "updates" matched "dates")
+  const agodaNewsletter = buildFinding(
+    `${agoda}<form action="/subscribe"><input type="email" name="email_updates" /><button type="submit">Sign up</button></form>`
+  );
+  assert.equal(agodaNewsletter.status, 'fail');
+  assert.match(agodaNewsletter.evidence, /agoda\.com\/palm-cove-resort/);
+
+  // 6. Trip.com match limited to trip.com: regional subdomains count, lookalike hosts do not
+  const tripParsed = parseHtmlWithCheerio(
+    `<html><head><title>Palm Cove Resort | Palawan Beach Stays</title></head><body>
+      <a href="https://hk.trip.com/hotels/palm-cove">Trip.com</a>
+      <a href="https://www.tripadvisor.com/Hotel_Review-g123-d456">TripAdvisor reviews</a>
+      <a href="https://trip.partner-resorts.example/book">Partner bookings</a>
+    </body></html>`,
+    'https://palmcove.ph/'
+  );
+  const tripHosts = tripParsed.links.otaBooking.map((u) => new URL(u).host);
+  assert.deepEqual(tripHosts, ['hk.trip.com']);
+  assert.equal(
+    tripParsed.links.tripadvisor.some((u) => /tripadvisor\.com/.test(u)),
+    true,
+    'TripAdvisor stays a review-site link, never a Trip.com booking link'
+  );
+  assert.equal(
+    tripParsed.links.otherBooking.some((u) => /trip\.partner-resorts\.example\/book/.test(u)),
+    true,
+    'booking path on an unrecognised host with a "trip" label is not an OTA link'
+  );
 });
 
 test('VERIFY FIX & MCP BOUNDED APPLY: computes before->after delta including security and keeps tourforge_apply_repo_fixes manual-only', async () => {

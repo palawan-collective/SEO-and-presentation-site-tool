@@ -5,6 +5,19 @@ export const VerificationCheckSchema = z.object({
   evidence: z.string(), source: z.string(), confidence: z.enum(['high', 'medium', 'manual']),
 });
 export type VerificationCheck = z.infer<typeof VerificationCheckSchema>;
+export const SampledBookDirectFactsSchema = z.object({
+  directPages: z.array(z.string()),
+  bookingFormActions: z.array(z.string()),
+  engines: z.array(z.object({ name: z.string(), url: z.string() })),
+  otaBooking: z.array(z.object({ name: z.string(), url: z.string() })),
+  otaReview: z.array(z.object({ name: z.string(), url: z.string() })),
+  reservationForms: z.array(z.string()),
+  otherBooking: z.array(z.string()),
+  enquiry: z.array(z.string()),
+  lodging: z.boolean(),
+});
+export type SampledBookDirectFacts = z.infer<typeof SampledBookDirectFactsSchema>;
+
 export const SiteVerificationSchema = z.object({
   checkedAt: z.string(), finalUrl: z.string(),
   viewports: z.array(z.object({ width: z.number(), height: z.number(), horizontalOverflow: z.boolean() })),
@@ -15,6 +28,8 @@ export const SiteVerificationSchema = z.object({
     metaDescriptionLength: z.number().nullable().optional(),
     h1Count: z.number().nullable().optional(),
     noindex: z.boolean().nullable().optional(),
+    // Book-direct facts captured from the already-fetched page HTML (no extra crawling).
+    bookDirect: SampledBookDirectFactsSchema.optional(),
   })),
   scope: z.string(),
 });

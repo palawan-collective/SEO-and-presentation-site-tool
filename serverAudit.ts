@@ -30,6 +30,10 @@ import {
   parseHtmlWithCheerio,
 } from './src/audit/htmlFindings.ts';
 import {
+  collectBookDirectFacts,
+  upsertBookDirectFinding,
+} from './src/audit/bookDirect.ts';
+import {
   PassiveTlsInfo,
   analyzePassiveSecurity,
 } from './src/audit/securityFindings.ts';
@@ -873,7 +877,7 @@ export async function resolveHtmlContent(
           renderedHtml,
           auditNotes,
           redirectedFromHost: hostSwitch.redirectedFromHost,
-          parsed: parseHtmlWithCheerio(renderedHtml),
+          parsed: parseHtmlWithCheerio(renderedHtml, options.finalUrl || options.requestedUrl),
           contentError: null,
         };
       } catch (err) {
@@ -924,7 +928,7 @@ export async function resolveHtmlContent(
     contentSource: 'raw',
     auditNotes,
     redirectedFromHost: hostSwitch.redirectedFromHost,
-    parsed: parseHtmlWithCheerio(options.html),
+    parsed: parseHtmlWithCheerio(options.html, options.finalUrl || options.requestedUrl),
     contentError: null,
   };
 }
@@ -952,6 +956,7 @@ export async function resolveHtmlContentAndFindings(
     ttfbMs: input.ttfbMs,
     ttfbSampleCount: input.ttfbSampleCount,
     parsed: resolution.parsed,
+    homepageUrl: input.finalUrl || input.requestedUrl,
     robotsTxt: isBlocked
       ? { exists: null, allowsIndexing: null, reason: 'This site blocks automated checks' }
       : input.robotsTxt,
@@ -1115,6 +1120,7 @@ export async function executeFullSiteAudit(
       ttfbMs: null,
       ttfbSampleCount: 0,
       parsed: null,
+      homepageUrl: null,
       robotsTxt: { exists: null, allowsIndexing: null, reason: parsedInput.error },
       sitemapXml: { exists: null, reason: parsedInput.error },
       speed: null,
@@ -1226,6 +1232,7 @@ export async function executeFullSiteAudit(
       ttfbMs: state.ttfbMs,
       ttfbSampleCount: state.ttfbSamplesMs.length,
       parsed: parsedFacts,
+      homepageUrl: state.finalUrl || rawUrl,
       robotsTxt,
       sitemapXml,
       speed: state.speed,
@@ -1247,6 +1254,25 @@ export async function executeFullSiteAudit(
 
     const findings: AuditFinding[] = [...baseFindings, ...security.findings];
     appendSampledPageEvidence(findings, state.verification?.links ?? []);
+
+    // Re-compute the book-direct finding with the sampled pages' captured
+    // facts (homepage + pages already sampled; no extra crawling).
+    upsertBookDirectFinding(findings, {
+      homepage: {
+        url: state.finalUrl || rawUrl,
+        readable: !!parsedFacts,
+        facts: parsedFacts ? collectBookDirectFacts(parsedFacts, state.finalUrl || rawUrl) : null,
+      },
+      sampled: (state.verification?.links ?? []).map((l) => ({
+        url: l.url,
+        readable:
+          l.status !== null &&
+          (l.status as number) < 400 &&
+          typeof l.titleLength === 'number' &&
+          !!l.bookDirect,
+        facts: l.bookDirect ?? null,
+      })),
+    });
 
     const aiReadiness: AiReadinessResult = {
       robotsChecked: robotsTxt.exists !== null,
@@ -1389,7 +1415,7 @@ export async function executeFullSiteAudit(
       state.finalUrl = state.verification.finalUrl;
       const renderedSwitch = evaluateHostSwitch(rawUrl, state.finalUrl);
       if (renderedSwitch.note && !state.contentResolution.auditNotes.some(n => n.code === renderedSwitch.note?.code)) state.contentResolution.auditNotes.push(renderedSwitch.note);
-      const rawFacts = parseHtmlWithCheerio(state.rawHtml);
+      const rawFacts = parseHtmlWithCheerio(state.rawHtml, state.finalUrl);
       const rendered = state.contentResolution.parsed;
       state.verification.checks.unshift({ id: 'rendered-evidence', label: 'Server HTML compared with rendered content',
         status: 'pass', evidence: `H1 count: server ${rawFacts.h1Count}, rendered ${rendered?.h1Count ?? 'unknown'}. CTA count: server ${rawFacts.ctaTexts.length}, rendered ${rendered?.ctaTexts.length ?? 'unknown'}. On-page scoring uses rendered content; search indexing still depends on crawler rendering.`,

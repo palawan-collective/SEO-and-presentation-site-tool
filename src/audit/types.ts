@@ -96,6 +96,15 @@ export const ParsedLinksSchema = z.object({
   agoda: z.array(z.string()),
   airbnb: z.array(z.string()),
   mapLinks: z.array(z.string()),
+  // Book-direct classification (resolved absolute URLs where the page URL is
+  // known; .default keeps older stored bundles parseable).
+  onSiteBooking: z.array(z.string()).default([]),
+  bookingEngines: z.array(z.string()).default([]),
+  bookingEngineWidgets: z.array(z.string()).default([]),
+  otaBooking: z.array(z.string()).default([]),
+  otaReview: z.array(z.string()).default([]),
+  reservationForms: z.array(z.string()).default([]),
+  otherBooking: z.array(z.string()).default([]),
 });
 export type ParsedLinks = z.infer<typeof ParsedLinksSchema>;
 
@@ -134,6 +143,11 @@ export const ParsedHtmlFactsSchema = z.object({
   jsonLdDetails: JsonLdEntityDetailsSchema.optional(),
   links: ParsedLinksSchema,
   formCount: z.number(),
+  // Book-direct form detection (forms whose action or fields indicate a stay booking).
+  bookingFormCount: z.number().default(0),
+  bookingFormActions: z.array(z.string()).default([]),
+  // Newsletter / mailing-list signup forms — excluded from enquiry-form signals.
+  newsletterFormCount: z.number().default(0),
   ctaTexts: z.array(z.string()),
 });
 export type ParsedHtmlFacts = z.infer<typeof ParsedHtmlFactsSchema>;

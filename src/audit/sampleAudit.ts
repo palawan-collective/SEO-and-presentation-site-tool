@@ -47,8 +47,18 @@ export function buildSampleAudit(): {
       agoda: [],
       airbnb: [],
       mapLinks: ['https://maps.app.goo.gl/exampleHarborcrest'],
+      onSiteBooking: [],
+      bookingEngines: [],
+      bookingEngineWidgets: [],
+      otaBooking: [],
+      otaReview: [],
+      reservationForms: [],
+      otherBooking: [],
     },
     formCount: 1,
+    bookingFormCount: 1,
+    bookingFormActions: ['https://harborcrest-dental.example/book'],
+    newsletterFormCount: 0,
     ctaTexts: ['Book Visit Online', 'Reserve Appointment'],
   };
 

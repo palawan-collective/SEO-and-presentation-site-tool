@@ -308,6 +308,7 @@ function mapFindingToRepoAction(
     case 'contact-messaging':
     case 'contact-booking-cta':
     case 'contact-form-or-booking':
+    case 'contact-book-direct':
       return {
         priority: basePriority,
         findingId: finding.id,
@@ -317,6 +318,7 @@ function mapFindingToRepoAction(
           'src/components/Hero*',
           'src/components/Footer*',
           'src/components/Contact*',
+          'src/components/Book*',
         ],
         evidence: finding.evidence,
         actionSummary: finding.fix,
