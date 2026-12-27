@@ -248,6 +248,24 @@ export function computeScorecard(
   const isProvisional = dataCompletenessPct < 70 || profile !== 'business';
   const securityScore = categories.find((c) => c.id === 'security') ?? null;
 
+  // Reviews are only "checked" when the user entered at least one Google
+  // Business Profile fact (or competitor review data). Otherwise the grade
+  // says nothing about reviews and must be labelled accordingly.
+  const reviewsChecked =
+    manual.gbp.claimed !== 'unknown' ||
+    manual.gbp.primaryCategorySet !== 'unknown' ||
+    manual.gbp.hoursListed !== 'unknown' ||
+    manual.gbp.photoCount !== null ||
+    manual.gbp.postsLast90Days !== null ||
+    manual.gbp.reviewCount !== null ||
+    manual.gbp.averageRating !== null ||
+    manual.gbp.ownerReplies !== 'unknown' ||
+    manual.gbp.qaAnswered !== 'unknown' ||
+    manual.gbp.bookingOrMenuLinkSet !== 'unknown' ||
+    (manual.competitors ?? []).some(
+      (c) => c.reviewCount !== null || c.averageRating !== null || c.photoCount !== null
+    );
+
   return {
     auditProfile: profile,
     overallScore,
@@ -262,6 +280,7 @@ export function computeScorecard(
     fixFirst,
     allFindings,
     ignoredLeads,
+    reviewsChecked,
   };
 }
 
@@ -274,14 +293,16 @@ export function buildOutreachSummary(
   const displayClient = clientName.trim() || 'your team';
   const displayUrl = websiteUrl.trim() || 'your website';
   const isProvisional = scorecard.isProvisional ?? scorecard.dataCompletenessPct < 70;
+  const reviewsChecked = scorecard.reviewsChecked ?? true;
+  const reviewsSuffix = reviewsChecked ? '' : ' — reviews not checked';
   const scorePart =
     scorecard.overallScore !== null
       ? isProvisional
-        ? `${scorecard.overallScore}/100 (preliminary, based on your public website)`
-        : `${scorecard.overallScore}/100 (Grade ${scorecard.grade})`
+        ? `${scorecard.overallScore}/100 (preliminary, based on your public website${reviewsSuffix})`
+        : `${scorecard.overallScore}/100 (Grade ${scorecard.grade}${reviewsSuffix})`
       : isProvisional
-      ? 'incomplete (preliminary, based on your public website)'
-      : 'incomplete';
+      ? `incomplete (preliminary, based on your public website${reviewsSuffix})`
+      : `incomplete${reviewsSuffix}`;
 
   const top3 = scorecard.fixFirst.slice(0, 3);
   const bullets =

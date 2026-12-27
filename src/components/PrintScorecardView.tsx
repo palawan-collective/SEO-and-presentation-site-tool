@@ -114,6 +114,14 @@ export const PrintScorecardView: React.FC<PrintScorecardViewProps> = ({
                 Provisional
               </span>
             )}
+            {!(scorecard.reviewsChecked ?? true) && (
+              <span
+                title="No Google Business Profile data was entered, so review quality was not checked."
+                className="rounded border border-slate-400 bg-slate-100 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-slate-700"
+              >
+                Reviews not checked
+              </span>
+            )}
           </div>
         </div>
       </div>

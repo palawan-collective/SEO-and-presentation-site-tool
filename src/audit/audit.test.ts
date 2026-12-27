@@ -620,7 +620,11 @@ test('PATCH: <50% measured category shows Insufficient data and is excluded from
   const outreach = buildOutreachSummary('Example Island Resort', 'https://example-resort.ph', card);
   assert.equal(outreach.includes('[Provisional]'), false);
   assert.equal(outreach.includes('Add Google Business Profile data for a final grade.'), false);
-  assert.ok(outreach.includes('50/100 (preliminary, based on your public website)'));
+  assert.ok(
+    outreach.includes(
+      '50/100 (preliminary, based on your public website — reviews not checked)'
+    )
+  );
 });
 
 test('PATCH: TTFB thresholds (<=800 pass, <=1800 warn, >1800 fail) and expanded CTA & client name rules', () => {
@@ -1415,6 +1419,43 @@ test('REPORT ACCURACY: robots.txt groups with several User-agent lines share one
   // Comments and empty rules are ignored
   assert.equal(
     parseRobotsAllowsIndexing('# Sitemap note\nUser-agent: *\n# disallow: /\nDisallow:\nAllow: /'),
+    true
+  );
+});
+
+test('REPORT ACCURACY: reviews marked not checked without GBP data in scorecard and outreach', () => {
+  const emptyCard = computeScorecard(
+    makeMinimalAudit([]),
+    createEmptyManualFootprint(),
+    createDefaultAssumptions()
+  );
+  assert.equal(emptyCard.reviewsChecked, false);
+  const outreach = buildOutreachSummary('Resort', 'https://resort.example', emptyCard);
+  assert.match(outreach, /reviews not checked/);
+
+  const manual = createEmptyManualFootprint();
+  manual.gbp.claimed = 'yes';
+  const checkedCard = computeScorecard(makeMinimalAudit([]), manual, createDefaultAssumptions());
+  assert.equal(checkedCard.reviewsChecked, true);
+  const checkedOutreach = buildOutreachSummary('Resort', 'https://resort.example', checkedCard);
+  assert.doesNotMatch(checkedOutreach, /reviews not checked/);
+
+  // Competitor review data alone also counts as entered GBP data
+  const competitorManual = createEmptyManualFootprint();
+  competitorManual.competitors = [
+    {
+      id: 'c1',
+      name: 'Rival Resort',
+      category: '',
+      reviewCount: 42,
+      averageRating: 4.5,
+      photoCount: null,
+      postsLast90Days: null,
+    },
+  ];
+  assert.equal(
+    computeScorecard(makeMinimalAudit([]), competitorManual, createDefaultAssumptions())
+      .reviewsChecked,
     true
   );
 });

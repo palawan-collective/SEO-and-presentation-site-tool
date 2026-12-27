@@ -501,6 +501,7 @@ export const ScorecardSchema = z.object({
   rag: z.enum(['green', 'amber', 'red', 'unknown']),
   dataCompletenessPct: z.number(),
   isProvisional: z.boolean().optional().default(false),
+  reviewsChecked: z.boolean().optional().default(true),
   knownChecks: z.number(),
   totalChecks: z.number(),
   categories: z.array(CategoryScoreSchema),

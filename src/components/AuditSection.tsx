@@ -707,6 +707,14 @@ export const AuditSection: React.FC<AuditSectionProps> = ({
                           Provisional
                         </span>
                       )}
+                      {!(scorecard.reviewsChecked ?? true) && (
+                        <span
+                          title="No Google Business Profile data was entered, so review quality was not checked."
+                          className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        >
+                          Reviews not checked
+                        </span>
+                      )}
                     </div>
                     <p className={`text-xs font-semibold ${ragTextColor(scorecard.rag)}`}>
                       {getRagLabel(scorecard.rag)}
