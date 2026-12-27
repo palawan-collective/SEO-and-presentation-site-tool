@@ -1317,6 +1317,21 @@ test('REPORT ACCURACY: alt="" is a valid decorative image; only a missing alt at
   );
 });
 
+test('REPORT ACCURACY: fb.com and fb.me links count as Facebook links', () => {
+  const parsed = parseHtmlWithCheerio(
+    '<html><body>' +
+      '<a href="https://www.facebook.com/exampleresort">Facebook</a>' +
+      '<a href="https://fb.com/exampleresort">Short link</a>' +
+      '<a href="https://fb.me/exampleresort/promo">Shared post</a>' +
+      '<a href="https://instagram.com/exampleresort">Instagram</a>' +
+      '</body></html>'
+  );
+  assert.equal(parsed.links.facebook.length, 3);
+  assert.ok(parsed.links.facebook.includes('https://fb.com/exampleresort'));
+  assert.ok(parsed.links.facebook.includes('https://fb.me/exampleresort/promo'));
+  assert.equal(parsed.links.instagram.length, 1);
+});
+
 
 test('BATCH 4: validateNumbersGrounded and generateWalkthrough retry + needsReview fallback', async () => {
   const groundedOutput: WalkthroughData = {

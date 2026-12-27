@@ -354,7 +354,7 @@ export function parseHtmlWithCheerio(html: string): ParsedHtmlFacts {
     if (/(?:^|\/\/)(?:www\.)?(?:m\.me|messenger\.com)\b/i.test(href)) {
       pushUnique(links.messenger, href);
     }
-    if (/(?:^|\/\/)(?:www\.|m\.|mbasic\.)?facebook\.com\b/i.test(href)) {
+    if (/(?:^|\/\/)(?:www\.|m\.|mbasic\.)?(?:facebook\.com|fb\.com|fb\.me)\b/i.test(href)) {
       pushUnique(links.facebook, href);
     }
     if (/(?:^|\/\/)(?:www\.)?instagram\.com\b/i.test(href)) {
