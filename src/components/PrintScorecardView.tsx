@@ -300,6 +300,14 @@ export const PrintScorecardView: React.FC<PrintScorecardViewProps> = ({
                     </>
                   )}
               </p>
+              <p className="text-[9px] text-slate-500">
+                Rates used: slow load {scorecard.ignoredLeads.breakdownPct.slowLoad}% (
+                {scorecard.ignoredLeads.ratesSource?.slowLoad ?? 'default'}) · chat/call{' '}
+                {scorecard.ignoredLeads.breakdownPct.missingContact}% (
+                {scorecard.ignoredLeads.ratesSource?.missingContact ?? 'default'}) · review trust{' '}
+                {scorecard.ignoredLeads.breakdownPct.lowReviewTrust}% (
+                {scorecard.ignoredLeads.ratesSource?.lowReviewTrust ?? 'default'})
+              </p>
               <p className="text-[9px] text-slate-500">{scorecard.ignoredLeads.disclaimer}</p>
             </div>
           ) : (

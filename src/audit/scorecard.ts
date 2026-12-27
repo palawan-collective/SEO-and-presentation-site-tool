@@ -104,6 +104,11 @@ export function computeIgnoredLeadsEstimate(
         missingContact: missingContactPct,
         lowReviewTrust,
       },
+      ratesSource: {
+        slowLoad: assumptions.slowLoadLossPct !== null ? 'custom' : 'default',
+        missingContact: assumptions.missingContactLossPct !== null ? 'custom' : 'default',
+        lowReviewTrust: assumptions.lowReviewTrustLossPct !== null ? 'custom' : 'default',
+      },
       inquiriesLostLow: 0,
       inquiriesLostHigh: 0,
       revenueLostPhpLow: null,
@@ -141,6 +146,11 @@ export function computeIgnoredLeadsEstimate(
       slowLoad,
       missingContact: missingContactPct,
       lowReviewTrust,
+    },
+    ratesSource: {
+      slowLoad: assumptions.slowLoadLossPct !== null ? 'custom' : 'default',
+      missingContact: assumptions.missingContactLossPct !== null ? 'custom' : 'default',
+      lowReviewTrust: assumptions.lowReviewTrustLossPct !== null ? 'custom' : 'default',
     },
     inquiriesLostLow,
     inquiriesLostHigh,

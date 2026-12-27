@@ -484,6 +484,13 @@ export const IgnoredLeadsEstimateSchema = z.object({
     missingContact: z.number(),
     lowReviewTrust: z.number(),
   }),
+  ratesSource: z
+    .object({
+      slowLoad: z.enum(['default', 'custom']),
+      missingContact: z.enum(['default', 'custom']),
+      lowReviewTrust: z.enum(['default', 'custom']),
+    })
+    .optional(),
   inquiriesLostLow: z.number(),
   inquiriesLostHigh: z.number(),
   revenueLostPhpLow: z.number().nullable(),

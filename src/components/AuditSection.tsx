@@ -1379,6 +1379,14 @@ export const AuditSection: React.FC<AuditSectionProps> = ({
                         {scorecard.ignoredLeads.inquiriesLostLow} –{' '}
                         {scorecard.ignoredLeads.inquiriesLostHigh} inquiries / mo
                       </p>
+                      <p className="mt-1 text-[11px] leading-snug text-slate-500 tabular-nums dark:text-slate-400">
+                        Rates used: slow load {scorecard.ignoredLeads.breakdownPct.slowLoad}% (
+                        {scorecard.ignoredLeads.ratesSource?.slowLoad ?? 'default'}) · missing
+                        chat/call {scorecard.ignoredLeads.breakdownPct.missingContact}% (
+                        {scorecard.ignoredLeads.ratesSource?.missingContact ?? 'default'}) · review
+                        trust {scorecard.ignoredLeads.breakdownPct.lowReviewTrust}% (
+                        {scorecard.ignoredLeads.ratesSource?.lowReviewTrust ?? 'default'})
+                      </p>
                       {scorecard.ignoredLeads.revenueLostPhpLow !== null &&
                         scorecard.ignoredLeads.revenueLostPhpHigh !== null && (
                           <p className="mt-0.5 text-sm font-semibold text-slate-700 tabular-nums dark:text-slate-300">

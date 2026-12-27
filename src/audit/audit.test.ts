@@ -509,6 +509,24 @@ test('computeIgnoredLeadsEstimate hides when monthlyVisitors is unknown and comp
   assert.equal(shown.inquiriesLostHigh, 5.6); // 4 * 1.4
   assert.equal(shown.revenueLostPhpLow, 12000);
   assert.equal(shown.revenueLostPhpHigh, 28000);
+
+  // Loss-rate provenance: all three rates came from defaults here
+  assert.deepEqual(shown.ratesSource, {
+    slowLoad: 'default',
+    missingContact: 'default',
+    lowReviewTrust: 'default',
+  });
+
+  // User-entered rates are marked custom
+  assumptions.slowLoadLossPct = 15;
+  assumptions.lowReviewTrustLossPct = 0;
+  const custom = computeIgnoredLeadsEstimate(findings, manual, assumptions);
+  assert.deepEqual(custom.ratesSource, {
+    slowLoad: 'custom',
+    missingContact: 'default',
+    lowReviewTrust: 'custom',
+  });
+  assert.equal(custom.effectiveLossPct, 25); // 15 (custom slow) + 10 (default contact) + 0 (custom review)
 });
 
 test('migrateImportedBundle loads v1 JSON without audit fields and walkthrough schema validates findingRefs', () => {
