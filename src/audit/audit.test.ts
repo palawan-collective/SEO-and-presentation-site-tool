@@ -3303,6 +3303,138 @@ test('APPLY REPO FIXES INTEGRATION: bare git fixture supports --dry-run, --apply
   }
 });
 
+test('APPLY REPO FIXES BUILD VERIFICATION: buildVerified true only when lint/build ran and passed, never on a dry run', async () => {
+  const execFile = promisify(execFileCb);
+  const runGit = async (args: string[], cwd: string) =>
+    execFile('git', args, { cwd, maxBuffer: 5 * 1024 * 1024 });
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tourforge-verify-fixture-'));
+  try {
+    const bareDir = path.join(tmpRoot, 'origin.git');
+    const seedDir = path.join(tmpRoot, 'seed');
+    await fs.mkdir(bareDir, { recursive: true });
+    await fs.mkdir(seedDir, { recursive: true });
+
+    await runGit(['init', '--bare'], bareDir);
+    await runGit(['symbolic-ref', 'HEAD', 'refs/heads/main'], bareDir);
+    await runGit(['init'], seedDir);
+    await runGit(['checkout', '-b', 'main'], seedDir);
+    await runGit(['config', 'user.name', 'Test Author'], seedDir);
+    await runGit(['config', 'user.email', 'test@example.com'], seedDir);
+
+    await fs.writeFile(path.join(seedDir, 'README.md'), '# Client Site\n', 'utf8');
+    await runGit(['add', '.'], seedDir);
+    await runGit(['commit', '-m', 'Initial commit'], seedDir);
+    await runGit(['remote', 'add', 'origin', bareDir], seedDir);
+    await runGit(['push', '-u', 'origin', 'main'], seedDir);
+
+    const writePackageJson = async (scripts: Record<string, string>) => {
+      await fs.writeFile(
+        path.join(seedDir, 'package.json'),
+        JSON.stringify({ name: 'client-site', private: true, scripts }, null, 2) + '\n',
+        'utf8'
+      );
+      await runGit(['add', 'package.json'], seedDir);
+      await runGit(['commit', '-m', 'Set scripts'], seedDir);
+      await runGit(['push', 'origin', 'main'], seedDir);
+    };
+
+    await writePackageJson({
+      lint: 'node -e "process.exit(0)"',
+      build: 'node -e "process.exit(0)"',
+    });
+
+    const secAudit = analyzePassiveSecurity({
+      finalUrl: 'https://client-site.example/',
+      isHttps: true,
+      html: '<!doctype html><html lang="en"><head><title>Client Site</title></head><body><h1>Client Site</h1></body></html>',
+      headers: { 'content-type': 'text/html' },
+    });
+    const audit = makeMinimalAudit([
+      ...secAudit.findings,
+      {
+        id: 'seo-robots',
+        category: 'seo',
+        label: 'Search crawler rules (robots.txt)',
+        status: 'fail',
+        evidence: 'Blanket Disallow: /',
+        fix: 'Allow crawlers',
+        businessImpact: 'Hidden from AI and search',
+        weight: 5,
+      },
+    ]);
+    audit.security = secAudit;
+    const bundle = buildAgentOutputBundle({
+      url: 'https://client-site.example/',
+      clientName: 'Client Site',
+      businessType: 'Boutique Resort',
+      audit,
+      scorecard: computeScorecard(audit, createEmptyManualFootprint(), createDefaultAssumptions()),
+      manual: createEmptyManualFootprint(),
+    });
+    const bundleJson = bundle as unknown as Record<string, unknown>;
+    const cloneUrl = pathToFileURL(bareDir).href;
+
+    // 1. Dry run with --trust-repo: nothing was verified, so buildVerified must be false
+    const dryRes = await executeApplyRepoFixes({
+      repo: 'agency/client-site',
+      bundle: bundleJson,
+      branch: 'fix/tourforge-verify-dry',
+      dryRun: true,
+      trustRepo: true,
+      deps: { cloneSource: cloneUrl },
+    });
+    assert.equal(dryRes.dryRun, true);
+    assert.equal(dryRes.buildVerified, false);
+    assert.match(dryRes.prBody, /Not build-verified/);
+
+    // 2. Apply with --trust-repo and passing lint/build: buildVerified is true
+    const prBodies: string[] = [];
+    const applyRes = await executeApplyRepoFixes({
+      repo: 'agency/client-site',
+      bundle: bundleJson,
+      branch: 'fix/tourforge-verify-ok',
+      dryRun: false,
+      trustRepo: true,
+      deps: {
+        cloneSource: cloneUrl,
+        createDraftPr: async (args) => {
+          prBodies.push(args.body);
+          return 'https://github.com/agency/client-site/pull/7';
+        },
+      },
+    });
+    assert.equal(applyRes.applied, true);
+    assert.equal(applyRes.buildVerified, true);
+    assert.match(applyRes.prBody, /Build-verified/);
+    assert.equal(prBodies.length, 1);
+    assert.match(prBodies[0], /Build-verified/);
+
+    // 3. Apply with --trust-repo but the repo defines no lint/build scripts:
+    // nothing ran, so buildVerified must stay false even though the apply succeeded
+    await writePackageJson({});
+    const noScriptsRes = await executeApplyRepoFixes({
+      repo: 'agency/client-site',
+      bundle: bundleJson,
+      branch: 'fix/tourforge-verify-noscripts',
+      dryRun: false,
+      trustRepo: true,
+      deps: {
+        cloneSource: cloneUrl,
+        createDraftPr: async (args) => {
+          prBodies.push(args.body);
+          return 'https://github.com/agency/client-site/pull/8';
+        },
+      },
+    });
+    assert.equal(noScriptsRes.applied, true);
+    assert.equal(noScriptsRes.buildVerified, false);
+    assert.match(noScriptsRes.prBody, /Not build-verified/);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 test('VERIFY FIX & MCP BOUNDED APPLY: computes before->after delta including security and keeps tourforge_apply_repo_fixes manual-only', async () => {
   const verifyCli = parseVerifyCliArgs([
     '--url',
