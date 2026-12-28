@@ -92,6 +92,37 @@ jobs:
           done
           exit 1
 
+      - name: Buyer rehearsal - download ZIP like a buyer and run Start-TourForge.bat with cmd.exe
+        shell: bash
+        run: |
+          BRANCH="${{ github.head_ref || github.ref_name }}"
+          curl -fsSL -H "Authorization: Bearer ${{ github.token }}" -o buyer.zip \
+            "https://codeload.github.com/${{ github.repository }}/zip/refs/heads/$BRANCH" \
+            || { echo "::error::codeload download failed (curl exit $?)"; exit 1; }
+          # Git Bash's GNU tar cannot read ZIPs; Expand-Archive is built into Windows.
+          powershell -NoProfile -Command "Expand-Archive -Path buyer.zip -DestinationPath . -Force" \
+            || { echo "::error::ZIP extraction failed"; exit 1; }
+          cd SEO-and-presentation-site-tool-* || { echo "::error::extracted folder not found"; exit 1; }
+          node -e "const b=require('fs').readFileSync('Start-TourForge.bat');if(!b.includes(13)){console.error('bat inside the ZIP has LF-only endings');process.exit(1)}console.log('bat inside the ZIP has CRLF endings')"
+          cmd //c Start-TourForge.bat > bat-run.log 2>&1 &
+          healthy=""
+          for i in $(seq 1 90); do
+            sleep 4
+            if curl -sf http://localhost:3000/api/health || curl -sf http://127.0.0.1:3000/api/health; then
+              healthy=yes
+              break
+            fi
+          done
+          if [ -z "$healthy" ]; then
+            echo "Buyer rehearsal failed: the bat did not bring up a healthy server within 6 minutes. Bat output tail:"
+            tail -n 30 bat-run.log | while IFS= read -r line; do
+              echo "::error::${line:0:180}"
+            done
+            exit 1
+          fi
+          echo "Buyer rehearsal passed: ZIP downloaded, bat double-clicked (cmd.exe), tool healthy on http://localhost:3000/api/health."
+          taskkill //F //IM node.exe || true
+
   docker-verify:
     # Guards the patch-package patch: the Dockerfile must copy patches/ before
     # npm ci, otherwise domutils ships unpatched and every cheerio selector

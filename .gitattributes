@@ -1,1 +1,8 @@
 *.bat text eol=crlf
+# GitHub ZIP downloads ("Code -> Download ZIP") do NOT apply eol attributes:
+# they contain the stored blob verbatim, which was LF-normalized by the line
+# above. cmd.exe can mis-find goto labels in LF-only .bat files ("The system
+# cannot find the batch label specified"), so the blob itself must be CRLF.
+# -text (last line wins) disables conversion so git checkouts AND ZIP
+# downloads both get the committed CRLF bytes exactly as stored.
+*.bat -text
