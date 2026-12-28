@@ -97,9 +97,12 @@ jobs:
         run: |
           BRANCH="${{ github.head_ref || github.ref_name }}"
           curl -fsSL -H "Authorization: Bearer ${{ github.token }}" -o buyer.zip \
-            "https://codeload.github.com/${{ github.repository }}/zip/refs/heads/$BRANCH"
-          tar -xf buyer.zip
-          cd SEO-and-presentation-site-tool-*
+            "https://codeload.github.com/${{ github.repository }}/zip/refs/heads/$BRANCH" \
+            || { echo "::error::codeload download failed (curl exit $?)"; exit 1; }
+          # Git Bash's GNU tar cannot read ZIPs; Expand-Archive is built into Windows.
+          powershell -NoProfile -Command "Expand-Archive -Path buyer.zip -DestinationPath . -Force" \
+            || { echo "::error::ZIP extraction failed"; exit 1; }
+          cd SEO-and-presentation-site-tool-* || { echo "::error::extracted folder not found"; exit 1; }
           node -e "const b=require('fs').readFileSync('Start-TourForge.bat');if(!b.includes(13)){console.error('bat inside the ZIP has LF-only endings');process.exit(1)}console.log('bat inside the ZIP has CRLF endings')"
           cmd //c Start-TourForge.bat > bat-run.log 2>&1 &
           healthy=""
