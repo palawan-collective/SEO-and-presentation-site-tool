@@ -41,6 +41,57 @@ jobs:
       - name: Check production dependencies
         run: npm audit --omit=dev --audit-level=high
 
+  windows-smoke:
+    # Buyer smoke test: what Start-TourForge.bat does on a Windows machine
+    # (npm ci, Chromium download, dev server, health check) must work there.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies (npm ci, runs patch-package)
+        run: npm ci --no-audit --no-fund
+      - name: Install Chromium
+        run: npx playwright-core install chromium
+      - name: Assert .bat is checked out with CRLF line endings
+        shell: bash
+        run: |
+          git ls-files --eol Start-TourForge.bat
+          git ls-files --eol Start-TourForge.bat | grep -q "w/crlf" || {
+            echo "Expected working-tree CRLF for Start-TourForge.bat"
+            exit 1
+          }
+          echo "Start-TourForge.bat has CRLF line endings on Windows checkout."
+      - name: Start dev server and check http://localhost:3000/api/health
+        shell: bash
+        run: |
+          npm run dev > server.log 2>&1 &
+          healthy=""
+          for i in $(seq 1 60); do
+            sleep 2
+            if curl -sf http://localhost:3000/api/health; then
+              healthy="http://localhost:3000/api/health"
+              break
+            fi
+            if curl -sf http://127.0.0.1:3000/api/health; then
+              healthy="http://127.0.0.1:3000/api/health"
+              break
+            fi
+          done
+          if [ -n "$healthy" ]; then
+            echo ""
+            echo "TourForge dev server healthy on windows-latest via $healthy."
+            exit 0
+          fi
+          echo "Dev server did not report healthy within 120 seconds. Server log tail:"
+          tail -n 30 server.log | while IFS= read -r line; do
+            echo "::error::${line:0:180}"
+          done
+          exit 1
+
   docker-verify:
     # Guards the patch-package patch: the Dockerfile must copy patches/ before
     # npm ci, otherwise domutils ships unpatched and every cheerio selector
