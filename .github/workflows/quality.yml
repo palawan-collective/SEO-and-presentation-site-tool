@@ -68,16 +68,28 @@ jobs:
       - name: Start dev server and check http://localhost:3000/api/health
         shell: bash
         run: |
-          npm run dev &
+          npm run dev > server.log 2>&1 &
+          healthy=""
           for i in $(seq 1 60); do
             sleep 2
             if curl -sf http://localhost:3000/api/health; then
-              echo ""
-              echo "TourForge dev server healthy on windows-latest."
-              exit 0
+              healthy="http://localhost:3000/api/health"
+              break
+            fi
+            if curl -sf http://127.0.0.1:3000/api/health; then
+              healthy="http://127.0.0.1:3000/api/health"
+              break
             fi
           done
-          echo "Dev server did not report healthy within 120 seconds."
+          if [ -n "$healthy" ]; then
+            echo ""
+            echo "TourForge dev server healthy on windows-latest via $healthy."
+            exit 0
+          fi
+          echo "Dev server did not report healthy within 120 seconds. Server log tail:"
+          tail -n 30 server.log | while IFS= read -r line; do
+            echo "::error::${line:0:180}"
+          done
           exit 1
 
   docker-verify:
