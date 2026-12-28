@@ -1,5 +1,13 @@
 # TourForge Lite
 
+## Start on Windows
+
+1. Install **Node.js 22** from https://nodejs.org (the LTS version is fine).
+2. Download the repository ZIP from GitHub (**Code → Download ZIP**) and unzip it.
+3. Open the unzipped folder and double-click **`Start-TourForge.bat`**.
+
+The first double-click installs everything (needs internet, a few minutes) and then opens the tool at http://localhost:3000 in your browser. Keep the black console window open while you use the tool; close it when you are finished. Every double-click after that starts straight away.
+
 > **Release v0.1.0:** Added the 100% passive security & headers audit layer, 10%-weighted `Passive Security & Headers` scorecard category, ready-to-commit server header snippets, and embeddable "Security Passed" badge.
 
 TourForge Lite turns a client website URL or uploaded screenshots and a short brief into an **evidence-based visibility audit, one-page RAG scorecard, outcome-first walkthrough player, and editable 2027 digital proposal**.
