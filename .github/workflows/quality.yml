@@ -56,10 +56,15 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Install Chromium
         run: npx playwright-core install chromium
-      - name: Assert .bat is committed with CRLF line endings
+      - name: Assert .bat is checked out with CRLF line endings
         shell: bash
         run: |
-          grep -q $'\r' Start-TourForge.bat && echo "Start-TourForge.bat has CRLF line endings."
+          git ls-files --eol Start-TourForge.bat
+          git ls-files --eol Start-TourForge.bat | grep -q "w/crlf" || {
+            echo "Expected working-tree CRLF for Start-TourForge.bat"
+            exit 1
+          }
+          echo "Start-TourForge.bat has CRLF line endings on Windows checkout."
       - name: Start dev server and check http://localhost:3000/api/health
         shell: bash
         run: |
